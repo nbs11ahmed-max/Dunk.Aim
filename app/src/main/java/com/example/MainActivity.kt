@@ -91,6 +91,7 @@ class MainActivity : ComponentActivity() {
                     needsNotificationPermission = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU,
                     onRequestOverlayPermission = ::launchOverlaySettings,
                     onRequestNotificationPermission = ::requestNotifications,
+                    onOpenAccessibilitySettings = ::launchAccessibilitySettings,
                     onStartOverlay = ::launchScreenCaptureFlow,
                     onStopOverlay = { OverlayGuideService.stop(this) },
                     onTriggerQuickScan = {
@@ -129,6 +130,13 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
+    }
+
+    private fun launchAccessibilitySettings() {
+        val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        startActivity(intent)
     }
 
     private fun launchScreenCaptureFlow() {

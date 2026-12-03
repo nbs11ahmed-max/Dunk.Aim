@@ -6,113 +6,157 @@ import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
-import androidx.core.content.ContextCompat
-import com.example.R
 import com.example.data.OverlayRuntimeSnapshot
 import com.example.physics.OverlaySettings
 import kotlin.math.abs
+import kotlin.math.hypot
 
 @SuppressLint("ViewConstructor")
 class FloatingControlView(
     context: Context,
     private val onScanClick: () -> Unit,
     private val onToggleAutoClick: () -> Unit,
+    private val onThrowClick: () -> Unit,
     private val onToggleEditClick: () -> Unit,
+    private val onToggleCollapseClick: () -> Unit,
     private val onToggleVisibilityClick: () -> Unit,
     private val onCloseClick: () -> Unit,
     private val onDragMoved: (dx: Int, dy: Int) -> Unit
 ) : LinearLayout(context) {
 
     private val density = resources.displayMetrics.density
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private fun dp(v: Int): Int = (v * density).toInt()
+
+    private val expandedContainer: LinearLayout
+    private val collapsedEyeButton: ImageButton
 
     private val dragHandle: TextView
     private val scanButton: TextView
     private val scanProgress: ProgressBar
     private val autoButton: TextView
+    private val throwButton: TextView
     private val editButton: TextView
-    private val eyeButton: ImageButton
+    private val collapseButton: ImageButton
+    private val lineToggleButton: TextView
     private val closeButton: ImageButton
 
     init {
         orientation = VERTICAL
-        gravity = Gravity.CENTER_HORIZONTAL
-        setPadding(dp(8), dp(8), dp(8), dp(8))
-        background = GradientDrawable().apply {
-            setColor(0xE6151B24.toInt())
-            cornerRadius = 22f * density
-            setStroke(dp(1), 0x8800E5FF.toInt())
+        gravity = Gravity.CENTER
+
+        // 1. Collapsed circular Eye button (keeps trajectory line visible while hiding menu)
+        collapsedEyeButton = ImageButton(context).apply {
+            setImageResource(android.R.drawable.ic_menu_view)
+            setColorFilter(0xFF00E5FF.toInt())
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(0xD9151B24.toInt())
+                setStroke(dp(2), 0xCC00E5FF.toInt())
+            }
+            contentDescription = "إظهار القائمة العائمة"
+            visibility = View.GONE
+        }
+        setupDragOrClickListener(collapsedEyeButton, onTap = onToggleCollapseClick)
+        addView(collapsedEyeButton, LayoutParams(dp(48), dp(48)))
+
+        // 2. Expanded floating control panel
+        expandedContainer = LinearLayout(context).apply {
+            orientation = VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(8), dp(6), dp(8), dp(8))
+            background = GradientDrawable().apply {
+                setColor(0xE6151B24.toInt())
+                cornerRadius = 22f * density
+                setStroke(dp(1), 0x8800E5FF.toInt())
+            }
         }
 
-        // Drag handle
         dragHandle = TextView(context).apply {
             text = "⋮⋮"
             textSize = 14f
             setTextColor(0xFF9AA6B8.toInt())
             gravity = Gravity.CENTER
-            minimumWidth = dp(48)
-            minimumHeight = dp(28)
+            minimumWidth = dp(52)
+            minimumHeight = dp(26)
             contentDescription = "سحب لوحة التحكم"
         }
-        setupDragListener(dragHandle)
-        addView(dragHandle)
+        setupDragOrClickListener(dragHandle, onTap = null)
+        expandedContainer.addView(dragHandle)
 
-        // Scan AI button
+        // Scan / Reconnect button
         scanButton = createPillButton("مسح", 0xFFFF6B1A.toInt(), 0xFF1A0900.toInt()).apply {
             contentDescription = "تحليل الشاشة ورسم المسار"
             setOnClickListener { onScanClick() }
         }
-        addView(scanButton, marginParams())
+        expandedContainer.addView(scanButton, marginParams())
 
         scanProgress = ProgressBar(context).apply {
             visibility = View.GONE
         }
-        addView(scanProgress, LayoutParams(dp(26), dp(26)).apply {
+        expandedContainer.addView(scanProgress, LayoutParams(dp(24), dp(24)).apply {
             topMargin = dp(4)
             bottomMargin = dp(4)
         })
 
-        // Auto scan toggle
+        // Auto-scan toggle
         autoButton = createPillButton("تلقائي", 0xFF232C3D.toInt(), 0xFFF4F7FB.toInt()).apply {
             contentDescription = "تفعيل التحليل التلقائي"
             setOnClickListener { onToggleAutoClick() }
         }
-        addView(autoButton, marginParams())
+        expandedContainer.addView(autoButton, marginParams())
+
+        // Auto-throw button
+        throwButton = createPillButton("رمي", 0xFF073642.toInt(), 0xFF00E5FF.toInt()).apply {
+            contentDescription = "رمي الكرة تلقائياً مع المسار"
+            setOnClickListener { onThrowClick() }
+        }
+        expandedContainer.addView(throwButton, marginParams())
 
         // Manual edit toggle
         editButton = createPillButton("تعديل", 0xFF232C3D.toInt(), 0xFFF4F7FB.toInt()).apply {
             contentDescription = "ضبط مكان الكرة والسلة يدوياً"
             setOnClickListener { onToggleEditClick() }
         }
-        addView(editButton, marginParams())
+        expandedContainer.addView(editButton, marginParams())
 
-        // Toggle line visibility
-        eyeButton = ImageButton(context).apply {
+        // Collapse menu into Eye Circle (keeps line visible!)
+        collapseButton = ImageButton(context).apply {
             setImageResource(android.R.drawable.ic_menu_view)
             setColorFilter(0xFF00E5FF.toInt())
             background = pillDrawable(0xFF232C3D.toInt())
-            minimumWidth = dp(48)
-            minimumHeight = dp(42)
+            minimumWidth = dp(52)
+            minimumHeight = dp(40)
+            contentDescription = "تصغير القائمة لدائرة عين مع بقاء الخط"
+            setOnClickListener { onToggleCollapseClick() }
+        }
+        expandedContainer.addView(collapseButton, marginParams())
+
+        // Toggle line visibility itself
+        lineToggleButton = createPillButton("الخط", 0xFF232C3D.toInt(), 0xFFA7B3C6.toInt()).apply {
             contentDescription = "إظهار أو إخفاء الخط الشفاف"
             setOnClickListener { onToggleVisibilityClick() }
         }
-        addView(eyeButton, marginParams())
+        expandedContainer.addView(lineToggleButton, marginParams())
 
         // Close overlay
         closeButton = ImageButton(context).apply {
             setImageResource(android.R.drawable.ic_menu_close_clear_cancel)
             setColorFilter(0xFFFF4D6D.toInt())
             background = pillDrawable(0xFF2D1920.toInt())
-            minimumWidth = dp(48)
-            minimumHeight = dp(42)
+            minimumWidth = dp(52)
+            minimumHeight = dp(40)
             contentDescription = "إغلاق المساعد العائم"
             setOnClickListener { onCloseClick() }
         }
-        addView(closeButton, marginParams())
+        expandedContainer.addView(closeButton, marginParams())
+
+        addView(expandedContainer)
     }
 
     private fun marginParams(): LayoutParams = LayoutParams(
@@ -129,9 +173,9 @@ class FloatingControlView(
             setTextColor(textColor)
             gravity = Gravity.CENTER
             background = pillDrawable(bgColor)
-            minimumWidth = dp(54)
-            minimumHeight = dp(42)
-            setPadding(dp(8), dp(6), dp(8), dp(6))
+            minimumWidth = dp(56)
+            minimumHeight = dp(38)
+            setPadding(dp(8), dp(5), dp(8), dp(5))
         }
     }
 
@@ -141,6 +185,15 @@ class FloatingControlView(
     }
 
     fun updateState(snapshot: OverlayRuntimeSnapshot, settings: OverlaySettings) {
+        if (snapshot.isMenuCollapsed) {
+            expandedContainer.visibility = View.GONE
+            collapsedEyeButton.visibility = View.VISIBLE
+            return
+        } else {
+            collapsedEyeButton.visibility = View.GONE
+            expandedContainer.visibility = View.VISIBLE
+        }
+
         if (snapshot.isScanning) {
             scanButton.isEnabled = false
             scanButton.alpha = 0.5f
@@ -163,11 +216,35 @@ class FloatingControlView(
         }
 
         if (settings.autoScanEnabled) {
+            autoButton.text = if (settings.autoScanMaxCount > 0) {
+                "تلقائي ${snapshot.currentAutoRunPasses}/${settings.autoScanMaxCount}"
+            } else {
+                "تلقائي ∞"
+            }
             autoButton.background = pillDrawable(0xFF00E676.toInt())
             autoButton.setTextColor(0xFF002210.toInt())
         } else {
+            autoButton.text = if (snapshot.isAutoLocked) "مقفل ✓" else "تلقائي"
             autoButton.background = pillDrawable(0xFF232C3D.toInt())
-            autoButton.setTextColor(0xFFF4F7FB.toInt())
+            autoButton.setTextColor(if (snapshot.isAutoLocked) 0xFF00E676.toInt() else 0xFFF4F7FB.toInt())
+        }
+
+        val throwReady = AutoThrowAccessibilityService.isAvailable()
+        if (snapshot.isThrowInProgress) {
+            throwButton.isEnabled = false
+            throwButton.text = "يرمي..."
+            throwButton.background = pillDrawable(0xFFFFB020.toInt())
+            throwButton.setTextColor(0xFF1A0900.toInt())
+        } else if (throwReady && snapshot.gameDetected) {
+            throwButton.isEnabled = true
+            throwButton.text = "رمي"
+            throwButton.background = pillDrawable(0xFF00E5FF.toInt())
+            throwButton.setTextColor(0xFF002026.toInt())
+        } else {
+            throwButton.isEnabled = true
+            throwButton.text = if (throwReady) "رمي" else "تفعيل رمي"
+            throwButton.background = pillDrawable(0xFF1E2B38.toInt())
+            throwButton.setTextColor(0xFF00E5FF.toInt())
         }
 
         if (snapshot.isManualEditMode) {
@@ -180,40 +257,56 @@ class FloatingControlView(
             editButton.setTextColor(0xFFF4F7FB.toInt())
         }
 
-        eyeButton.setColorFilter(
-            if (snapshot.isLineVisible) 0xFF00E5FF.toInt() else 0xFF6F7D93.toInt()
-        )
+        if (snapshot.isLineVisible) {
+            lineToggleButton.text = "الخط ✓"
+            lineToggleButton.background = pillDrawable(0xFF232C3D.toInt())
+            lineToggleButton.setTextColor(0xFF00E5FF.toInt())
+        } else {
+            lineToggleButton.text = "مخفي"
+            lineToggleButton.background = pillDrawable(0xFF1A1E26.toInt())
+            lineToggleButton.setTextColor(0xFF6F7D93.toInt())
+        }
     }
 
     @SuppressLint("ClickableViewAccessibility")
-    private fun setupDragListener(view: View) {
+    private fun setupDragOrClickListener(view: View, onTap: (() -> Unit)?) {
+        var downRawX = 0f
+        var downRawY = 0f
         var lastRawX = 0f
         var lastRawY = 0f
-        var dragging = false
+        var moved = false
+
         view.setOnTouchListener { _, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    downRawX = event.rawX
+                    downRawY = event.rawY
                     lastRawX = event.rawX
                     lastRawY = event.rawY
-                    dragging = true
+                    moved = false
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    if (dragging) {
-                        val dx = (event.rawX - lastRawX).toInt()
-                        val dy = (event.rawY - lastRawY).toInt()
-                        if (abs(dx) > 0 || abs(dy) > 0) {
-                            onDragMoved(dx, dy)
-                            lastRawX = event.rawX
-                            lastRawY = event.rawY
-                        }
+                    val totalDist = hypot(event.rawX - downRawX, event.rawY - downRawY)
+                    if (totalDist > touchSlop) {
+                        moved = true
+                    }
+                    val dx = (event.rawX - lastRawX).toInt()
+                    val dy = (event.rawY - lastRawY).toInt()
+                    if (moved && (abs(dx) > 0 || abs(dy) > 0)) {
+                        onDragMoved(dx, dy)
+                        lastRawX = event.rawX
+                        lastRawY = event.rawY
                     }
                     true
                 }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    dragging = false
+                MotionEvent.ACTION_UP -> {
+                    if (!moved && onTap != null) {
+                        onTap()
+                    }
                     true
                 }
+                MotionEvent.ACTION_CANCEL -> true
                 else -> false
             }
         }

@@ -13,7 +13,9 @@ import com.example.ai.VisionAimAnalyzer
 import com.example.data.OverlayRuntimeSnapshot
 import com.example.data.OverlayRuntimeState
 import com.example.data.OverlaySettingsRepository
+import com.example.overlay.AutoThrowAccessibilityService
 import com.example.physics.AimDetectionResult
+import com.example.physics.DetectionEngineMode
 import com.example.physics.OverlaySettings
 import com.example.physics.TrajectoryColorOption
 import kotlinx.coroutines.CancellationException
@@ -55,6 +57,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
 
     val runtimeState: StateFlow<OverlayRuntimeSnapshot> = OverlayRuntimeState.state
+    val isAutoThrowReady: StateFlow<Boolean> = AutoThrowAccessibilityService.isConnected
 
     private val _screenshotState = MutableStateFlow<ScreenshotAnalysisUiState>(ScreenshotAnalysisUiState.Idle)
     val screenshotState: StateFlow<ScreenshotAnalysisUiState> = _screenshotState.asStateFlow()
@@ -80,11 +83,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updateAutoScanEnabled(enabled: Boolean) {
+        if (enabled) {
+            OverlayRuntimeState.resetAutoCycleState()
+        }
         viewModelScope.launch { settingsRepository.updateAutoScanEnabled(enabled) }
     }
 
     fun updateAutoScanInterval(intervalMs: Long) {
         viewModelScope.launch { settingsRepository.updateAutoScanInterval(intervalMs) }
+    }
+
+    fun updateAutoScanMaxCount(maxCount: Int) {
+        OverlayRuntimeState.resetAutoCycleState()
+        viewModelScope.launch { settingsRepository.updateAutoScanMaxCount(maxCount) }
+    }
+
+    fun updateDetectionEngineMode(mode: DetectionEngineMode) {
+        viewModelScope.launch { settingsRepository.updateDetectionEngineMode(mode) }
+    }
+
+    fun updateAutoThrowEnabled(enabled: Boolean) {
+        viewModelScope.launch { settingsRepository.updateAutoThrowEnabled(enabled) }
+    }
+
+    fun updateThrowPowerScale(value: Float) {
+        viewModelScope.launch { settingsRepository.updateThrowPowerScale(value) }
     }
 
     fun updateShowPullBackGuide(show: Boolean) {

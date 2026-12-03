@@ -32,12 +32,25 @@ class ExampleUnitTest {
         assertTrue(solution.apexPoint.y < hoop.y)
         assertTrue(solution.pullBackPoint.x < ball.x)
         assertTrue(solution.pullBackPoint.y > ball.y)
+        // To shoot up-right, finger swipe pulls down-left
+        assertTrue(solution.swipeDragNormX < 0f)
+        assertTrue(solution.swipeDragNormY > 0f)
+
+        val stronger = TrajectorySolver.solve(
+            ball = ball,
+            hoop = hoop,
+            hoopAngleDeg = 0f,
+            settings = OverlaySettings(throwPowerScale = 1.4f),
+            sampleCount = 32
+        )
+        assertTrue(stronger.swipeDragNormX < solution.swipeDragNormX)
+        assertTrue(stronger.swipeDragNormY > solution.swipeDragNormY)
     }
 
     @Test
-    fun shapeDetector_locatesBallAndRedOrangeHoop() {
-        val gw = 180
-        val gh = 360
+    fun shapeDetector_locatesBallWithNetStripesAndRedOrangeHoop() {
+        val gw = 260
+        val gh = 520
         val bg = (0xFF shl 24) or (236 shl 16) or (236 shl 8) or 236
         val pixels = IntArray(gw * gh) { bg }
 
@@ -56,12 +69,23 @@ class ExampleUnitTest {
         // Source gray rim + orange basketball at (0.28, 0.65)
         val gray = (0xFF shl 24) or (155 shl 16) or (155 shl 8) or 155
         val ballOrange = (0xFF shl 24) or (245 shl 16) or (130 shl 8) or 22
-        paintDisc(gw * 0.28f, gh * 0.65f, 16f, 6f, gray)
-        paintDisc(gw * 0.28f, gh * 0.65f, 9f, 9f, ballOrange)
+        val whiteNet = (0xFF shl 24) or (248 shl 16) or (248 shl 8) or 248
+        paintDisc(gw * 0.28f, gh * 0.65f, 22f, 8f, gray)
+        paintDisc(gw * 0.28f, gh * 0.65f, 13f, 13f, ballOrange)
+        // Overlay crisp white net stripes across the lower half of the basketball
+        for (y in (gh * 0.64f).toInt()..(gh * 0.68f).toInt()) {
+            val row = y * gw
+            for (dx in -12..12 step 4) {
+                val x = (gw * 0.28f).toInt() + dx
+                if (x in 0 until gw) {
+                    pixels[row + x] = whiteNet
+                }
+            }
+        }
 
         // Target red-orange oval rim at (0.74, 0.45)
         val redRim = (0xFF shl 24) or (235 shl 16) or (78 shl 8) or 46
-        paintDisc(gw * 0.74f, gh * 0.45f, 18f, 5f, redRim)
+        paintDisc(gw * 0.74f, gh * 0.45f, 24f, 7f, redRim)
 
         val result = DunkShotShapeDetector.detectFromGrid(pixels, gw, gh)
         assertNotNull(result)

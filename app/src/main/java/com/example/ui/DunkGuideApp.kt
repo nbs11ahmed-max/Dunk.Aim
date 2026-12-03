@@ -67,12 +67,14 @@ fun DunkGuideApp(
     needsNotificationPermission: Boolean,
     onRequestOverlayPermission: () -> Unit,
     onRequestNotificationPermission: () -> Unit,
+    onOpenAccessibilitySettings: () -> Unit,
     onStartOverlay: () -> Unit,
     onStopOverlay: () -> Unit,
     onTriggerQuickScan: () -> Unit
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val runtimeState by viewModel.runtimeState.collectAsStateWithLifecycle()
+    val isAutoThrowReady by viewModel.isAutoThrowReady.collectAsStateWithLifecycle()
     val screenshotState by viewModel.screenshotState.collectAsStateWithLifecycle()
 
     var currentTab by rememberSaveable { mutableStateOf(DunkGuideTab.CONTROL) }
@@ -158,24 +160,30 @@ fun DunkGuideApp(
                                 hasOverlayPermission = hasOverlayPermission,
                                 hasNotificationPermission = hasNotificationPermission,
                                 needsNotificationPermission = needsNotificationPermission,
+                                isAutoThrowReady = isAutoThrowReady,
                                 runtimeState = runtimeState,
                                 settings = settings,
                                 onRequestOverlayPermission = onRequestOverlayPermission,
                                 onRequestNotificationPermission = onRequestNotificationPermission,
+                                onOpenAccessibilitySettings = onOpenAccessibilitySettings,
                                 onStartOverlay = onStartOverlay,
                                 onStopOverlay = onStopOverlay,
                                 onTriggerQuickScan = onTriggerQuickScan,
-                                onToggleAutoScan = viewModel::updateAutoScanEnabled
+                                onToggleAutoScan = viewModel::updateAutoScanEnabled,
+                                onAutoScanMaxCountChange = viewModel::updateAutoScanMaxCount,
+                                onToggleAutoThrow = viewModel::updateAutoThrowEnabled
                             )
 
                             DunkGuideTab.CALIBRATION -> CalibrationLabScreen(
                                 settings = settings,
                                 onGravityChange = viewModel::updateGravityScale,
                                 onPullBackChange = viewModel::updatePullBackMultiplier,
+                                onThrowPowerChange = viewModel::updateThrowPowerScale,
                                 onOpacityChange = viewModel::updateLineOpacity,
                                 onStrokeWidthChange = viewModel::updateStrokeWidth,
                                 onColorChange = viewModel::updateColor,
                                 onIntervalChange = viewModel::updateAutoScanInterval,
+                                onDetectionModeChange = viewModel::updateDetectionEngineMode,
                                 onShowPullBackChange = viewModel::updateShowPullBackGuide,
                                 onShowReticleChange = viewModel::updateShowLandingReticle,
                                 onResetDefaults = viewModel::resetDefaults,

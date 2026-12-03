@@ -21,4 +21,6 @@
     <string name="btn_start_overlay">تشغيل المساعد فوق اللعبة</string>
     <string name="btn_start_manual_overlay">تشغيل بدون التقاط شاشة (يدوي)</string>
     <string name="btn_stop_overlay">إيقاف المساعد العائم</string>
+    <string name="accessibility_service_label">DunkGuide — الرمي التلقائي</string>
+    <string name="accessibility_service_desc">يسمح للتطبيق بسحب وإفلات الكرة تلقائياً على امتداد المسار المرسوم داخل لعبة Dunk Shot</string>
 </resources>

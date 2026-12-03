@@ -6,9 +6,11 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.physics.DetectionEngineMode
 import com.example.physics.OverlaySettings
 import com.example.physics.TrajectoryColorOption
 import kotlinx.coroutines.flow.Flow
@@ -26,6 +28,10 @@ class OverlaySettingsRepository(private val context: Context) {
         val COLOR_ID = stringPreferencesKey("color_id")
         val AUTO_SCAN_ENABLED = booleanPreferencesKey("auto_scan_enabled")
         val AUTO_SCAN_INTERVAL_MS = longPreferencesKey("auto_scan_interval_ms")
+        val AUTO_SCAN_MAX_COUNT = intPreferencesKey("auto_scan_max_count")
+        val DETECTION_ENGINE_MODE = stringPreferencesKey("detection_engine_mode")
+        val AUTO_THROW_ENABLED = booleanPreferencesKey("auto_throw_enabled")
+        val THROW_POWER_SCALE = floatPreferencesKey("throw_power_scale")
         val SHOW_PULLBACK_GUIDE = booleanPreferencesKey("show_pullback_guide")
         val SHOW_LANDING_RETICLE = booleanPreferencesKey("show_landing_reticle")
     }
@@ -39,6 +45,10 @@ class OverlaySettingsRepository(private val context: Context) {
             colorOption = TrajectoryColorOption.fromId(prefs[Keys.COLOR_ID]),
             autoScanEnabled = prefs[Keys.AUTO_SCAN_ENABLED] ?: false,
             autoScanIntervalMs = prefs[Keys.AUTO_SCAN_INTERVAL_MS] ?: 650L,
+            autoScanMaxCount = prefs[Keys.AUTO_SCAN_MAX_COUNT] ?: 2,
+            detectionEngineMode = DetectionEngineMode.fromId(prefs[Keys.DETECTION_ENGINE_MODE]),
+            autoThrowEnabled = prefs[Keys.AUTO_THROW_ENABLED] ?: false,
+            throwPowerScale = prefs[Keys.THROW_POWER_SCALE] ?: 1.0f,
             showPullBackGuide = prefs[Keys.SHOW_PULLBACK_GUIDE] ?: false,
             showLandingReticle = prefs[Keys.SHOW_LANDING_RETICLE] ?: true
         )
@@ -70,6 +80,22 @@ class OverlaySettingsRepository(private val context: Context) {
 
     suspend fun updateAutoScanInterval(intervalMs: Long) {
         context.dataStore.edit { it[Keys.AUTO_SCAN_INTERVAL_MS] = intervalMs.coerceIn(400L, 4000L) }
+    }
+
+    suspend fun updateAutoScanMaxCount(maxCount: Int) {
+        context.dataStore.edit { it[Keys.AUTO_SCAN_MAX_COUNT] = maxCount.coerceIn(0, 10) }
+    }
+
+    suspend fun updateDetectionEngineMode(mode: DetectionEngineMode) {
+        context.dataStore.edit { it[Keys.DETECTION_ENGINE_MODE] = mode.id }
+    }
+
+    suspend fun updateAutoThrowEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.AUTO_THROW_ENABLED] = enabled }
+    }
+
+    suspend fun updateThrowPowerScale(value: Float) {
+        context.dataStore.edit { it[Keys.THROW_POWER_SCALE] = value.coerceIn(0.55f, 1.60f) }
     }
 
     suspend fun updateShowPullBackGuide(show: Boolean) {

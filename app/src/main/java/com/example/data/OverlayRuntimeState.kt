@@ -13,15 +13,19 @@ data class OverlayRuntimeSnapshot(
     val isScanning: Boolean = false,
     val isManualEditMode: Boolean = false,
     val isLineVisible: Boolean = true,
+    val isMenuCollapsed: Boolean = false,
+    val isThrowInProgress: Boolean = false,
     val ballPoint: NormalizedPoint = NormalizedPoint(0.28f, 0.68f),
     val hoopPoint: NormalizedPoint = NormalizedPoint(0.72f, 0.38f),
     val hoopAngleDeg: Float = 0f,
-    val recommendedArcHeight: Float = 0.8f,
+    val recommendedArcHeight: Float = 0.85f,
     val confidence: Float = 0f,
     val shotNote: String = "جاهز — اضغط مسح فوق اللعبة لتحديد الكرة والسلة تلقائياً",
     val lastError: String? = null,
     val lastScanDurationMs: Long? = null,
     val scanCount: Int = 0,
+    val currentAutoRunPasses: Int = 0,
+    val isAutoLocked: Boolean = false,
     val gameDetected: Boolean = false
 )
 
@@ -36,6 +40,8 @@ object OverlayRuntimeState {
                 hasMediaProjection = hasProjection,
                 isScanning = if (!running) false else it.isScanning,
                 isManualEditMode = if (!running) false else it.isManualEditMode,
+                isMenuCollapsed = if (!running) false else it.isMenuCollapsed,
+                isThrowInProgress = if (!running) false else it.isThrowInProgress,
                 lastError = if (!running) null else it.lastError
             )
         }
@@ -54,8 +60,22 @@ object OverlayRuntimeState {
         }
     }
 
+    fun setThrowInProgress(inProgress: Boolean) {
+        _state.update { it.copy(isThrowInProgress = inProgress) }
+    }
+
     fun toggleLineVisible() {
         _state.update { it.copy(isLineVisible = !it.isLineVisible) }
+    }
+
+    fun toggleMenuCollapsed() {
+        _state.update {
+            it.copy(
+                isMenuCollapsed = !it.isMenuCollapsed,
+                // Automatically lock manual edit handles when collapsing the menu
+                isManualEditMode = if (!it.isMenuCollapsed) false else it.isManualEditMode
+            )
+        }
     }
 
     fun toggleManualEditMode() {
@@ -67,8 +87,23 @@ object OverlayRuntimeState {
         }
     }
 
-    fun setManualEditMode(enabled: Boolean) {
-        _state.update { it.copy(isManualEditMode = enabled) }
+    fun resetAutoCycleState() {
+        _state.update {
+            it.copy(
+                currentAutoRunPasses = 0,
+                isAutoLocked = false
+            )
+        }
+    }
+
+    fun markAutoLocked(passes: Int) {
+        _state.update {
+            it.copy(
+                currentAutoRunPasses = passes,
+                isAutoLocked = true,
+                shotNote = "تم القفل بدقة بعد $passes تحديدات"
+            )
+        }
     }
 
     fun updateManualMarkers(ball: NormalizedPoint? = null, hoop: NormalizedPoint? = null) {
@@ -83,7 +118,11 @@ object OverlayRuntimeState {
         }
     }
 
-    fun applyDetection(result: AimDetectionResult, durationMs: Long) {
+    fun applyDetection(
+        result: AimDetectionResult,
+        durationMs: Long,
+        incrementAutoPass: Boolean = false
+    ) {
         _state.update { current ->
             if (result.gameDetected) {
                 current.copy(
@@ -103,7 +142,8 @@ object OverlayRuntimeState {
                     shotNote = result.shotNote.ifBlank { "تم تحديد السلة بنجاح" },
                     lastError = null,
                     lastScanDurationMs = durationMs,
-                    scanCount = current.scanCount + 1
+                    scanCount = current.scanCount + 1,
+                    currentAutoRunPasses = if (incrementAutoPass) current.currentAutoRunPasses + 1 else current.currentAutoRunPasses
                 )
             } else {
                 current.copy(
@@ -123,6 +163,7 @@ object OverlayRuntimeState {
         _state.update {
             it.copy(
                 isScanning = false,
+                isThrowInProgress = false,
                 lastError = message
             )
         }

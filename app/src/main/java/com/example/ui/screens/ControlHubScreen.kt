@@ -30,11 +30,15 @@ import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.TouchApp
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -67,19 +71,24 @@ import com.example.ui.theme.MatrixGreen
 import com.example.ui.theme.MidnightCourt
 import com.example.ui.theme.NeonOrange
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ControlHubScreen(
     hasOverlayPermission: Boolean,
     hasNotificationPermission: Boolean,
     needsNotificationPermission: Boolean,
+    isAutoThrowReady: Boolean,
     runtimeState: OverlayRuntimeSnapshot,
     settings: OverlaySettings,
     onRequestOverlayPermission: () -> Unit,
     onRequestNotificationPermission: () -> Unit,
+    onOpenAccessibilitySettings: () -> Unit,
     onStartOverlay: () -> Unit,
     onStopOverlay: () -> Unit,
     onTriggerQuickScan: () -> Unit,
     onToggleAutoScan: (Boolean) -> Unit,
+    onAutoScanMaxCountChange: (Int) -> Unit,
+    onToggleAutoThrow: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -208,49 +217,153 @@ fun ControlHubScreen(
                         }
                     }
 
-                    // Auto-scan toggle row
+                    // Auto-scan + Pass Count Lock Card
                     Surface(
                         color = CourtCardElevated,
                         shape = MaterialTheme.shapes.medium
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Row(
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.AutoAwesome,
-                                    contentDescription = null,
-                                    tint = CyberCyan
-                                )
-                                Column {
-                                    Text(
-                                        text = "التعرف التلقائي المستمر",
-                                        style = MaterialTheme.typography.titleMedium
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = CyberCyan
                                     )
-                                    Text(
-                                        text = "يحدث الخط الشفاف تلقائياً كل ${(settings.autoScanIntervalMs / 1000f)} ثانية",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    Column {
+                                        Text(
+                                            text = "التعرف التلقائي الذكي",
+                                            style = MaterialTheme.typography.titleMedium
+                                        )
+                                        Text(
+                                            text = if (settings.autoScanMaxCount > 0) {
+                                                "يحدد الهدف بدقة ثم يقفل بعد ${settings.autoScanMaxCount} مسحات"
+                                            } else {
+                                                "يحدث الخط الشفاف تلقائياً باستمرار كل ${(settings.autoScanIntervalMs / 1000f)} ثانية"
+                                            },
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                Switch(
+                                    checked = settings.autoScanEnabled,
+                                    onCheckedChange = onToggleAutoScan,
+                                    modifier = Modifier.testTag("auto_scan_switch"),
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = Color(0xFF002210),
+                                        checkedTrackColor = MatrixGreen
+                                    )
+                                )
+                            }
+
+                            Text(
+                                text = "عدد مرات التحديث التلقائي قبل التثبيت:",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                listOf(
+                                    1 to "1 مرة",
+                                    2 to "2 مرتين",
+                                    3 to "3 مرات",
+                                    5 to "5 مرات",
+                                    0 to "مستمر ∞"
+                                ).forEach { (count, label) ->
+                                    FilterChip(
+                                        selected = settings.autoScanMaxCount == count,
+                                        onClick = { onAutoScanMaxCountChange(count) },
+                                        label = { Text(label) },
+                                        modifier = Modifier.testTag("scan_limit_chip_$count"),
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = CyberCyan.copy(alpha = 0.22f),
+                                            selectedLabelColor = CyberCyan
+                                        )
                                     )
                                 }
                             }
-                            Switch(
-                                checked = settings.autoScanEnabled,
-                                onCheckedChange = onToggleAutoScan,
-                                modifier = Modifier.testTag("auto_scan_switch"),
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = Color(0xFF002210),
-                                    checkedTrackColor = MatrixGreen
+                        }
+                    }
+
+                    // Auto-throw toggle row
+                    Surface(
+                        color = CourtCardElevated,
+                        shape = MaterialTheme.shapes.medium,
+                        border = if (settings.autoThrowEnabled) {
+                            BorderStroke(1.dp, NeonOrange.copy(alpha = 0.55f))
+                        } else {
+                            null
+                        }
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.TouchApp,
+                                        contentDescription = null,
+                                        tint = NeonOrange
+                                    )
+                                    Column {
+                                        Text(
+                                            text = "الرمي التلقائي للكرة",
+                                            style = MaterialTheme.typography.titleMedium
+                                        )
+                                        Text(
+                                            text = "يرمي الكرة بنفسه على امتداد الخط فور تثبيت الهدف",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                Switch(
+                                    checked = settings.autoThrowEnabled,
+                                    onCheckedChange = onToggleAutoThrow,
+                                    modifier = Modifier.testTag("auto_throw_switch"),
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = Color(0xFF1A0900),
+                                        checkedTrackColor = NeonOrange
+                                    )
                                 )
-                            )
+                            }
+
+                            if (settings.autoThrowEnabled && !isAutoThrowReady) {
+                                Text(
+                                    text = "فعّل (خدمة الرمي التلقائي) من قائمة الأذونات بالأسفل ليتمكن التطبيق من لمس الشاشة.",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = NeonOrange
+                                )
+                            }
                         }
                     }
 
@@ -300,6 +413,15 @@ fun ControlHubScreen(
                 )
             }
 
+            PermissionTile(
+                icon = Icons.Outlined.TouchApp,
+                title = "الرمي التلقائي (إمكانية الوصول)",
+                description = "اختياري: يسمح للتطبيق بسحب وإفلات الكرة عنك. في Android 13+ إذا كان مقفلاً: معلومات التطبيق (⋮) ← السماح بالإعدادات المقيدة.",
+                granted = isAutoThrowReady,
+                testTag = "grant_accessibility_button",
+                onGrantClick = onOpenAccessibilitySettings
+            )
+
             // Usage steps card
             Card(
                 colors = CardDefaults.cardColors(containerColor = CourtCard),
@@ -324,10 +446,10 @@ fun ControlHubScreen(
                             style = MaterialTheme.typography.titleMedium
                         )
                     }
-                    StepLine("1", "فعّل صلاحية الظهور فوق التطبيقات، ثم اضغط تشغيل المساعد وعند سؤال النظام اختر (الشاشة بالكامل / Entire screen) وليس تطبيقاً واحداً.")
-                    StepLine("2", "افتح لعبة Dunk Shot — ستظهر لوحة عائمة صغيرة على طرف الشاشة بدون حجب اللعب.")
-                    StepLine("3", "اضغط زر (مسح) أو فعّل (تلقائي) ليتعرف الذكاء الاصطناعي على الكرة والسلة ويرسم القوس الشفاف ونقطة السحب.")
-                    StepLine("4", "اسحب إصبعك لمطابقة النقطة أو القوس الشفاف، ويمكنك استخدام زر (تعديل) لضبط النقاط يدوياً في أي لحظة.")
+                    StepLine("1", "فعّل صلاحية الظهور فوق التطبيقات (وإمكانية الوصول للرمي التلقائي)، ثم اضغط تشغيل واختر (الشاشة بالكامل / Entire screen).")
+                    StepLine("2", "افتح Dunk Shot — استخدم زر (تصغير) لإخفاء القائمة وتحويلها لدائرة عين صغيرة بينما يبقى الخط الشفاف ظاهراً، واضغط العين لإعادتها.")
+                    StepLine("3", "حدد عدد مرات التحديث (1 أو 2 مثلاً) ليتوقف التلقائي ويثبت بأعلى دقة دون تشويش، أو اضغط (مسح) يدوياً في أي وقت.")
+                    StepLine("4", "اسحب بنفسك على الخط، أو اضغط (رمي) / فعّل (الرمي التلقائي) ليقوم التطبيق بالسحب والإفلات عنك (يمكنك ضبط القوة من معايرة المسار).")
                 }
             }
 

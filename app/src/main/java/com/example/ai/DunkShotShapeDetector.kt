@@ -1,7 +1,6 @@
 package com.example.ai
 
 import android.graphics.Bitmap
-import android.graphics.Color
 import com.example.physics.AimDetectionResult
 import kotlin.math.PI
 import kotlin.math.abs
@@ -11,9 +10,9 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * Ultra-fast (<15ms) on-device computer-vision detector tailored specifically for Dunk Shot's
+ * High-precision (<18ms) on-device computer-vision detector tailored specifically for Dunk Shot's
  * geometry and colors:
- * - Basketball sitting inside its current hoop (orange circular blob surrounded by gray/red rim)
+ * - Basketball sitting inside its current hoop (orange circular blob bridged across white net stripes)
  * - Empty target hoop (wide red-orange oval rim, optionally with a vertical backboard or star)
  *
  * Returns null if the scene uses a custom ball skin, heavy fire-trail effects, or is not recognized,
@@ -33,8 +32,8 @@ object DunkShotShapeDetector {
     ) {
         val width: Int get() = maxX - minX + 1
         val height: Int get() = maxY - minY + 1
-        val centerX: Float get() = sumX.toFloat() / count.toFloat()
-        val centerY: Float get() = sumY.toFloat() / count.toFloat()
+        val boxCenterX: Float get() = (minX + maxX) / 2f
+        val boxCenterY: Float get() = (minY + maxY) / 2f
     }
 
     private data class RimCandidate(
@@ -47,7 +46,7 @@ object DunkShotShapeDetector {
     fun detect(bitmap: Bitmap): AimDetectionResult? {
         if (bitmap.width < 120 || bitmap.height < 180) return null
 
-        val targetW = 180
+        val targetW = 260
         val step = max(1, bitmap.width / targetW)
         val gw = bitmap.width / step
         val gh = bitmap.height / step
@@ -79,7 +78,7 @@ object DunkShotShapeDetector {
         var totalSampled = 0
 
         val rimMask = BooleanArray(gw * gh)
-        val ballMask = BooleanArray(gw * gh)
+        val rawBallMask = BooleanArray(gw * gh)
         val grayMask = BooleanArray(gw * gh)
 
         for (gy in yStart until yEnd) {
@@ -94,77 +93,78 @@ object DunkShotShapeDetector {
                 val minC = min(r, min(g, b))
 
                 totalSampled++
-                // Light gray/cream classic Dunk Shot background or dark night background
-                if ((maxC - minC) <= 22 && (minC >= 195 || maxC <= 55)) {
+                if ((maxC - minC) <= 24 && (minC >= 192 || maxC <= 55)) {
                     bgCount++
                 }
 
                 // Target hoop red-orange rim (#E85234 / #FF4A2A)
-                if (r >= 180 && (r - b) >= 85 && (r - g) >= 46 && g in 32..145) {
+                if (r >= 178 && (r - b) >= 82 && (r - g) >= 44 && g in 30..148) {
                     rimMask[idx] = true
                 }
 
                 // Classic basketball warm orange (#EB7618 / #FF8C1A), excludes bright yellow stars
-                if (r >= 185 && g in 75..178 && b <= 78 && (r - b) >= 115) {
+                if (r >= 182 && g in 72..180 && b <= 82 && (r - b) >= 110) {
                     val grRatio = g.toFloat() / r.toFloat()
-                    if (grRatio in 0.36f..0.72f) {
-                        ballMask[idx] = true
+                    if (grRatio in 0.35f..0.73f) {
+                        rawBallMask[idx] = true
                     }
                 }
 
                 // Gray hoop rim (#858585..#B8B8B8)
-                if ((maxC - minC) <= 22 && r in 115..192) {
+                if ((maxC - minC) <= 24 && r in 110..195) {
                     grayMask[idx] = true
                 }
             }
         }
 
-        if (totalSampled == 0 || bgCount.toFloat() / totalSampled.toFloat() < 0.55f) {
+        if (totalSampled == 0 || bgCount.toFloat() / totalSampled.toFloat() < 0.52f) {
             return null
         }
 
-        val rimComponents = extractComponents(rimMask, gw, gh, yStart, yEnd, xStart, xEnd, minCount = 14)
-        val ballComponents = extractComponents(ballMask, gw, gh, yStart, yEnd, xStart, xEnd, minCount = 28)
+        // Bridge 1px white net lines crossing over the basketball inside the hoop
+        val bridgedBallMask = dilateMask(rawBallMask, gw, gh, yStart, yEnd, xStart, xEnd, radius = 1)
+
+        val minRimPx = max(14, (gw * gh) / 3600)
+        val minBallPx = max(28, (gw * gh) / 1900)
+        val rimComponents = extractComponents(rimMask, gw, gh, yStart, yEnd, xStart, xEnd, minCount = minRimPx)
+        val ballComponents = extractComponents(bridgedBallMask, gw, gh, yStart, yEnd, xStart, xEnd, minCount = minBallPx)
 
         if (rimComponents.isEmpty() || ballComponents.isEmpty()) {
             return null
         }
 
-        // 1. Score basketball candidates (compact circle, not tiny aiming dots, not huge fire streak)
         val bestBall = ballComponents
             .mapNotNull { comp ->
                 val aspect = comp.width.toFloat() / comp.height.toFloat().coerceAtLeast(1f)
                 val normW = comp.width.toFloat() / gw.toFloat()
                 val normH = comp.height.toFloat() / gh.toFloat()
-                if (aspect !in 0.55f..1.75f) return@mapNotNull null
+                if (aspect !in 0.55f..1.70f) return@mapNotNull null
                 if (normW !in 0.045f..0.22f || normH !in 0.022f..0.14f) return@mapNotNull null
 
-                // Check nearby gray rim or orange rim around this ball (confirms it is seated in a hoop)
                 val nearbyRimScore = countSurroundingRimSupport(
-                    comp.centerX.toInt(),
-                    comp.centerY.toInt(),
-                    radius = (gw * 0.085f).toInt(),
+                    comp.boxCenterX.toInt(),
+                    comp.boxCenterY.toInt(),
+                    radius = (gw * 0.088f).toInt(),
                     gw = gw,
                     gh = gh,
                     grayMask = grayMask,
                     rimMask = rimMask
                 )
-                val areaTarget = (gw * 0.095f) * (gw * 0.095f) * 0.7f
+                val areaTarget = (gw * 0.095f) * (gw * 0.095f) * 0.72f
                 val sizeScore = 1f - (abs(comp.count - areaTarget) / (areaTarget * 2.5f)).coerceIn(0f, 0.7f)
-                val totalScore = sizeScore + (nearbyRimScore.coerceAtMost(40) / 40f) * 1.2f
+                val circularityScore = 1f - abs(aspect - 1.0f).coerceAtMost(0.6f)
+                val totalScore = sizeScore + circularityScore * 0.4f + (nearbyRimScore.coerceAtMost(50) / 50f) * 1.4f
                 comp to totalScore
             }
             .maxByOrNull { it.second }
             ?.first ?: return null
 
-        val ballNormX = (bestBall.centerX / gw.toFloat()).coerceIn(0.04f, 0.96f)
-        val ballNormY = (bestBall.centerY / gh.toFloat()).coerceIn(0.08f, 0.92f)
+        val ballNormX = (bestBall.boxCenterX / gw.toFloat()).coerceIn(0.04f, 0.96f)
+        val ballNormY = (bestBall.boxCenterY / gh.toFloat()).coerceIn(0.08f, 0.92f)
 
-        // 2. Find target red-orange hoop rims (handles attached vertical backboard bar!)
         val rimCandidates = rimComponents.mapNotNull { comp ->
             extractRimFromComponent(comp, gw, gh)
         }.filter { rim ->
-            // Must NOT be the hoop currently holding the ball (important at score 0 when both rims are red)
             val dist = hypot(rim.normX - ballNormX, rim.normY - ballNormY)
             dist >= 0.14f
         }
@@ -172,8 +172,8 @@ object DunkShotShapeDetector {
         val targetRim = rimCandidates.maxByOrNull { it.score } ?: return null
 
         val note = when {
-            abs(targetRim.angleDeg) >= 12f -> "سلة مائلة — صوّب على امتداد القوس الشفاف"
-            targetRim.normY < ballNormY - 0.25f -> "سلة مرتفعة — اسحب بقوة لمطابقة القوس"
+            abs(targetRim.angleDeg) >= 12f -> "سلة مائلة — تم قفل القوس بدقة"
+            targetRim.normY < ballNormY - 0.25f -> "سلة مرتفعة — المسار جاهز للتصويب"
             else -> "تم رصد الكرة والسلة بدقة الشكل"
         }
 
@@ -185,15 +185,42 @@ object DunkShotShapeDetector {
             hoopY = targetRim.normY,
             hoopAngleDeg = targetRim.angleDeg,
             recommendedArcHeight = if (abs(targetRim.angleDeg) > 10f) 0.96f else 0.85f,
-            confidence = 0.93f,
+            confidence = 0.95f,
             shotNote = note
         )
     }
 
+    private fun dilateMask(
+        src: BooleanArray,
+        gw: Int,
+        gh: Int,
+        yStart: Int,
+        yEnd: Int,
+        xStart: Int,
+        xEnd: Int,
+        radius: Int
+    ): BooleanArray {
+        val out = BooleanArray(src.size)
+        for (y in yStart until yEnd) {
+            val row = y * gw
+            for (x in xStart until xEnd) {
+                if (!src[row + x]) continue
+                val ny0 = max(yStart, y - radius)
+                val ny1 = min(yEnd - 1, y + radius)
+                val nx0 = max(xStart, x - radius)
+                val nx1 = min(xEnd - 1, x + radius)
+                for (ny in ny0..ny1) {
+                    val nRow = ny * gw
+                    for (nx in nx0..nx1) {
+                        out[nRow + nx] = true
+                    }
+                }
+            }
+        }
+        return out
+    }
+
     private fun extractRimFromComponent(comp: Component, gw: Int, gh: Int): RimCandidate? {
-        // Count pixels per row inside the component so an attached vertical backboard bar
-        // doesn't skew the horizontal oval rim's center Y or width.
-        val rowCounts = IntArray(comp.height)
         val rowMinX = IntArray(comp.height) { Int.MAX_VALUE }
         val rowMaxX = IntArray(comp.height) { Int.MIN_VALUE }
 
@@ -201,7 +228,6 @@ object DunkShotShapeDetector {
             val px = p % gw
             val py = p / gw
             val ry = py - comp.minY
-            rowCounts[ry]++
             if (px < rowMinX[ry]) rowMinX[ry] = px
             if (px > rowMaxX[ry]) rowMaxX[ry] = px
         }
@@ -212,10 +238,7 @@ object DunkShotShapeDetector {
 
         if (maxRowWidth < (gw * 0.105f).toInt()) return null
 
-        // Keep rows belonging to the horizontal oval rim (width >= 45% of widest row)
         val rimThreshold = (maxRowWidth * 0.45f).toInt().coerceAtLeast(4)
-        var rimSumX = 0L
-        var rimSumY = 0L
         var rimCount = 0
         var leftSumY = 0L
         var leftCount = 0
@@ -223,15 +246,20 @@ object DunkShotShapeDetector {
         var rightCount = 0
         var rimMinX = Int.MAX_VALUE
         var rimMaxX = Int.MIN_VALUE
+        var rimMinY = Int.MAX_VALUE
+        var rimMaxY = Int.MIN_VALUE
 
         for (ry in 0 until comp.height) {
             val span = if (rowMaxX[ry] >= rowMinX[ry]) rowMaxX[ry] - rowMinX[ry] + 1 else 0
             if (span >= rimThreshold) {
+                val py = comp.minY + ry
                 if (rowMinX[ry] < rimMinX) rimMinX = rowMinX[ry]
                 if (rowMaxX[ry] > rimMaxX) rimMaxX = rowMaxX[ry]
+                if (py < rimMinY) rimMinY = py
+                if (py > rimMaxY) rimMaxY = py
             }
         }
-        val midX = (rimMinX + rimMaxX) / 2f
+
         val leftCut = rimMinX + (rimMaxX - rimMinX) * 0.35f
         val rightCut = rimMinX + (rimMaxX - rimMinX) * 0.65f
 
@@ -241,8 +269,6 @@ object DunkShotShapeDetector {
             val ry = py - comp.minY
             val span = if (rowMaxX[ry] >= rowMinX[ry]) rowMaxX[ry] - rowMinX[ry] + 1 else 0
             if (span >= rimThreshold) {
-                rimSumX += px
-                rimSumY += py
                 rimCount++
                 if (px <= leftCut) {
                     leftSumY += py
@@ -254,9 +280,11 @@ object DunkShotShapeDetector {
             }
         }
 
-        if (rimCount < 12) return null
-        val cx = (rimSumX.toFloat() / rimCount.toFloat()) / gw.toFloat()
-        val cy = (rimSumY.toFloat() / rimCount.toFloat()) / gh.toFloat()
+        if (rimCount < 14 || rimMaxX <= rimMinX) return null
+
+        // Exact geometric bounding center of the oval rim opening
+        val cx = ((rimMinX + rimMaxX) / 2f) / gw.toFloat()
+        val cy = ((rimMinY + rimMaxY) / 2f) / gh.toFloat()
 
         val angleDeg = if (leftCount >= 3 && rightCount >= 3 && abs(rightCut - leftCut) > 4f) {
             val dy = (rightSumY.toFloat() / rightCount) - (leftSumY.toFloat() / leftCount)
@@ -266,14 +294,13 @@ object DunkShotShapeDetector {
             0f
         }
 
-        // Prefer wide oval rims matching Dunk Shot hoop width (~16%-24% of screen width)
         val widthNorm = (rimMaxX - rimMinX + 1).toFloat() / gw.toFloat()
         val widthScore = 1f - abs(widthNorm - 0.19f).coerceAtMost(0.18f) * 3f
         return RimCandidate(
             normX = cx.coerceIn(0.05f, 0.95f),
             normY = cy.coerceIn(0.10f, 0.88f),
             angleDeg = angleDeg,
-            score = widthScore + (rimCount.coerceAtMost(120) / 120f) * 0.5f
+            score = widthScore + (rimCount.coerceAtMost(180) / 180f) * 0.5f
         )
     }
 

@@ -24,6 +24,8 @@ import com.example.ai.DunkShotShapeDetector
 import com.example.ai.VisionAimAnalyzer
 import com.example.data.OverlayRuntimeState
 import com.example.data.OverlaySettingsRepository
+import com.example.physics.AimDetectionResult
+import com.example.physics.DetectionEngineMode
 import com.example.physics.OverlaySettings
 import com.example.physics.TrajectoryColorOption
 import kotlinx.coroutines.CancellationException
@@ -35,6 +37,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private const val TAG = "OverlayGuideService"
 private const val CHANNEL_ID = "dunkguide_overlay_channel"
@@ -106,6 +109,9 @@ class OverlayGuideService : Service() {
     private var currentSettings = OverlaySettings()
     private var autoScanJob: Job? = null
     private var activeScanJob: Job? = null
+    private var lastCloudFallbackAtMs = 0L
+
+    private val recentAutoSamples = mutableListOf<AimDetectionResult>()
 
     override fun onCreate() {
         super.onCreate()
@@ -122,7 +128,7 @@ class OverlayGuideService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_TRIGGER_SCAN -> {
-                performSingleScan()
+                performSingleScan(isAutoMode = false, allowAiFallback = true)
                 return START_STICKY
             }
             ACTION_START, ACTION_ATTACH_PROJECTION -> {
@@ -132,7 +138,6 @@ class OverlayGuideService : Service() {
                     return START_NOT_STICKY
                 }
 
-                // MUST call startForeground with mediaProjection type BEFORE getMediaProjection on Android 14+
                 val notification = buildNotification()
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     startForeground(
@@ -177,7 +182,7 @@ class OverlayGuideService : Service() {
                 if (projectionStarted && intent.getBooleanExtra(EXTRA_SCAN_IMMEDIATELY, false)) {
                     serviceScope.launch {
                         delay(350)
-                        performSingleScan()
+                        performSingleScan(isAutoMode = false, allowAiFallback = true)
                     }
                 }
             }
@@ -189,12 +194,14 @@ class OverlayGuideService : Service() {
         serviceScope.launch {
             combine(
                 OverlayRuntimeState.state,
-                settingsRepository.settingsFlow
-            ) { snapshot, settings ->
+                settingsRepository.settingsFlow,
+                AutoThrowAccessibilityService.isConnected
+            ) { snapshot, settings, _ ->
                 snapshot to settings
             }.collect { (snapshot, settings) ->
                 val autoChanged = currentSettings.autoScanEnabled != settings.autoScanEnabled ||
-                    currentSettings.autoScanIntervalMs != settings.autoScanIntervalMs
+                    currentSettings.autoScanIntervalMs != settings.autoScanIntervalMs ||
+                    currentSettings.autoScanMaxCount != settings.autoScanMaxCount
                 currentSettings = settings
 
                 trajectoryView?.updateState(snapshot, settings)
@@ -208,21 +215,24 @@ class OverlayGuideService : Service() {
         }
     }
 
-    private var lastCloudFallbackAtMs = 0L
-
     private fun syncAutoScanLoop() {
         autoScanJob?.cancel()
         if (!currentSettings.autoScanEnabled) return
 
+        recentAutoSamples.clear()
+        OverlayRuntimeState.resetAutoCycleState()
+
         autoScanJob = serviceScope.launch {
             while (currentSettings.autoScanEnabled) {
                 delay(currentSettings.autoScanIntervalMs)
-                if (!OverlayRuntimeState.state.value.isScanning &&
-                    !OverlayRuntimeState.state.value.isManualEditMode &&
-                    OverlayRuntimeState.state.value.hasMediaProjection
+                val snap = OverlayRuntimeState.state.value
+                if (!snap.isScanning &&
+                    !snap.isManualEditMode &&
+                    !snap.isThrowInProgress &&
+                    snap.hasMediaProjection
                 ) {
-                    val allowAiFallback = (System.currentTimeMillis() - lastCloudFallbackAtMs) >= 2400L
-                    performSingleScan(isAutoMode = true, allowAiFallback = allowAiFallback)
+                    val allowAi = (System.currentTimeMillis() - lastCloudFallbackAtMs) >= 2400L
+                    performSingleScan(isAutoMode = true, allowAiFallback = allowAi)
                 }
             }
         }
@@ -260,7 +270,8 @@ class OverlayGuideService : Service() {
                     if (!OverlayRuntimeState.state.value.hasMediaProjection) {
                         launchInGameProjectionPrompt()
                     } else {
-                        performSingleScan()
+                        OverlayRuntimeState.resetAutoCycleState()
+                        performSingleScan(isAutoMode = false, allowAiFallback = true)
                     }
                 },
                 onToggleAutoClick = {
@@ -268,7 +279,9 @@ class OverlayGuideService : Service() {
                         settingsRepository.updateAutoScanEnabled(!currentSettings.autoScanEnabled)
                     }
                 },
+                onThrowClick = { triggerThrowOrOpenSettings() },
                 onToggleEditClick = { OverlayRuntimeState.toggleManualEditMode() },
+                onToggleCollapseClick = { OverlayRuntimeState.toggleMenuCollapsed() },
                 onToggleVisibilityClick = { OverlayRuntimeState.toggleLineVisible() },
                 onCloseClick = { stopSelf() },
                 onDragMoved = { dx, dy ->
@@ -297,6 +310,32 @@ class OverlayGuideService : Service() {
             windowManager.addView(cView, cParams)
             controlView = cView
             controlLayoutParams = cParams
+        }
+    }
+
+    private fun triggerThrowOrOpenSettings() {
+        if (!AutoThrowAccessibilityService.isAvailable()) {
+            try {
+                val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                startActivity(intent)
+                OverlayRuntimeState.setError("فعّل (DunkGuide — الرمي التلقائي) من إمكانية الوصول")
+            } catch (e: Exception) {
+                OverlayRuntimeState.setError("افتح إعدادات إمكانية الوصول لتفعيل الرمي التلقائي")
+            }
+            return
+        }
+
+        if (!OverlayRuntimeState.state.value.gameDetected) {
+            OverlayRuntimeState.setError("اضغط مسح أولاً لتحديد الكرة والسلة")
+            return
+        }
+
+        AutoThrowAccessibilityService.performCalculatedThrow(this, currentSettings) { ok ->
+            if (!ok) {
+                OverlayRuntimeState.setError("تعذر تنفيذ حركة السحب")
+            }
         }
     }
 
@@ -349,8 +388,6 @@ class OverlayGuideService : Service() {
             }
             val startedAt = System.currentTimeMillis()
             try {
-                // Only hide overlay before capture when manually scanning or using orange line color
-                // so fast auto-tracking with cyan/green/white stays completely flicker-free.
                 val needsHide = !isAutoMode || currentSettings.colorOption == TrajectoryColorOption.ORANGE
                 if (needsHide) {
                     trajectoryView?.visibility = View.INVISIBLE
@@ -368,33 +405,53 @@ class OverlayGuideService : Service() {
                     return@launch
                 }
 
-                try {
-                    // 1. Instant on-device Dunk Shot shape & rim detector (<15ms)
-                    val fastShapeResult = kotlinx.coroutines.withContext(Dispatchers.Default) {
-                        DunkShotShapeDetector.detect(bitmap)
+                val detection: AimDetectionResult? = try {
+                    when (currentSettings.detectionEngineMode) {
+                        DetectionEngineMode.SHAPE_ONLY -> withContext(Dispatchers.Default) {
+                            DunkShotShapeDetector.detect(bitmap)
+                        }
+                        DetectionEngineMode.AI_ONLY -> {
+                            if (!allowAiFallback && isAutoMode) {
+                                null
+                            } else {
+                                lastCloudFallbackAtMs = System.currentTimeMillis()
+                                if (isAutoMode) OverlayRuntimeState.setScanning(true)
+                                visionAnalyzer.analyzeScreenshot(bitmap)
+                            }
+                        }
+                        DetectionEngineMode.HYBRID -> {
+                            val fastShape = withContext(Dispatchers.Default) {
+                                DunkShotShapeDetector.detect(bitmap)
+                            }
+                            if (fastShape != null) {
+                                fastShape
+                            } else if (allowAiFallback || !isAutoMode) {
+                                lastCloudFallbackAtMs = System.currentTimeMillis()
+                                if (isAutoMode) OverlayRuntimeState.setScanning(true)
+                                visionAnalyzer.analyzeScreenshot(bitmap)
+                            } else {
+                                null
+                            }
+                        }
                     }
-                    if (fastShapeResult != null) {
-                        val elapsed = System.currentTimeMillis() - startedAt
-                        OverlayRuntimeState.applyDetection(fastShapeResult, elapsed)
-                        return@launch
-                    }
-
-                    // 2. Fallback to Gemini Vision AI (custom skins, fire trails, or complex scenes)
-                    if (!allowAiFallback) {
-                        return@launch
-                    }
-                    lastCloudFallbackAtMs = System.currentTimeMillis()
-                    if (isAutoMode) {
-                        OverlayRuntimeState.setScanning(true)
-                    }
-                    val aiResult = visionAnalyzer.analyzeScreenshot(bitmap)
-                    val elapsed = System.currentTimeMillis() - startedAt
-                    OverlayRuntimeState.applyDetection(aiResult, elapsed)
                 } finally {
                     if (!bitmap.isRecycled) {
                         bitmap.recycle()
                     }
                 }
+
+                if (detection == null) {
+                    OverlayRuntimeState.setScanning(false)
+                    return@launch
+                }
+
+                val elapsed = System.currentTimeMillis() - startedAt
+                if (!isAutoMode) {
+                    OverlayRuntimeState.applyDetection(detection, elapsed, incrementAutoPass = false)
+                    return@launch
+                }
+
+                handleAutoScanDetection(detection, elapsed)
             } catch (e: CancellationException) {
                 trajectoryView?.visibility = View.VISIBLE
                 throw e
@@ -406,6 +463,68 @@ class OverlayGuideService : Service() {
                 )
             }
         }
+    }
+
+    private suspend fun handleAutoScanDetection(detection: AimDetectionResult, elapsedMs: Long) {
+        if (!detection.gameDetected) {
+            OverlayRuntimeState.applyDetection(detection, elapsedMs, incrementAutoPass = false)
+            return
+        }
+
+        recentAutoSamples.add(detection)
+        if (recentAutoSamples.size > 5) {
+            recentAutoSamples.removeAt(0)
+        }
+
+        // Stabilize across recent samples in this lock window
+        val stabilized = stabilizeSamples(recentAutoSamples)
+        OverlayRuntimeState.applyDetection(stabilized, elapsedMs, incrementAutoPass = true)
+
+        val maxPasses = currentSettings.autoScanMaxCount
+        val completedPasses = OverlayRuntimeState.state.value.currentAutoRunPasses
+
+        if (maxPasses > 0 && completedPasses >= maxPasses) {
+            OverlayRuntimeState.markAutoLocked(completedPasses)
+
+            if (currentSettings.autoThrowEnabled && AutoThrowAccessibilityService.isAvailable()) {
+                delay(150)
+                AutoThrowAccessibilityService.performCalculatedThrow(this, currentSettings) {
+                    // Wait for the ball flight & hoop settle, then prepare next hoop scan
+                    serviceScope.launch {
+                        delay(1750)
+                        recentAutoSamples.clear()
+                        OverlayRuntimeState.resetAutoCycleState()
+                    }
+                }
+            } else {
+                // Lock cleanly and stop auto-scan so the line stays rock-solid without jitter
+                settingsRepository.updateAutoScanEnabled(false)
+            }
+        } else if (maxPasses == 0 && currentSettings.autoThrowEnabled && AutoThrowAccessibilityService.isAvailable()) {
+            // In continuous mode with auto-throw: require 2 consistent samples before throwing
+            if (recentAutoSamples.size >= 2) {
+                delay(150)
+                AutoThrowAccessibilityService.performCalculatedThrow(this, currentSettings) {
+                    serviceScope.launch {
+                        delay(1750)
+                        recentAutoSamples.clear()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun stabilizeSamples(samples: List<AimDetectionResult>): AimDetectionResult {
+        if (samples.size <= 1) return samples.last()
+        val latest = samples.last()
+        val n = samples.size.toFloat()
+        return latest.copy(
+            ballX = samples.sumOf { it.ballX.toDouble() }.toFloat() / n,
+            ballY = samples.sumOf { it.ballY.toDouble() }.toFloat() / n,
+            hoopX = samples.sumOf { it.hoopX.toDouble() }.toFloat() / n,
+            hoopY = samples.sumOf { it.hoopY.toDouble() }.toFloat() / n,
+            hoopAngleDeg = samples.sumOf { it.hoopAngleDeg.toDouble() }.toFloat() / n
+        )
     }
 
     private fun createNotificationChannel() {

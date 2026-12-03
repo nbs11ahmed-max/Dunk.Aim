@@ -19,6 +19,20 @@ enum class TrajectoryColorOption(
     }
 }
 
+enum class DetectionEngineMode(
+    val id: String,
+    val labelAr: String
+) {
+    HYBRID("hybrid", "ذكي هجين (شكل + AI)"),
+    SHAPE_ONLY("shape", "أشكال فوري (أسرع)"),
+    AI_ONLY("ai", "ذكاء اصطناعي دائماً");
+
+    companion object {
+        fun fromId(id: String?): DetectionEngineMode =
+            entries.firstOrNull { it.id == id } ?: HYBRID
+    }
+}
+
 data class NormalizedPoint(
     val x: Float,
     val y: Float
@@ -44,6 +58,10 @@ data class OverlaySettings(
     val colorOption: TrajectoryColorOption = TrajectoryColorOption.CYAN,
     val autoScanEnabled: Boolean = false,
     val autoScanIntervalMs: Long = 650L,
+    val autoScanMaxCount: Int = 2, // 0 = continuous, 1..10 = exact scan passes before locking
+    val detectionEngineMode: DetectionEngineMode = DetectionEngineMode.HYBRID,
+    val autoThrowEnabled: Boolean = false,
+    val throwPowerScale: Float = 1.0f,
     val showPullBackGuide: Boolean = false,
     val showLandingReticle: Boolean = true
 )
@@ -54,5 +72,7 @@ data class TrajectorySolution(
     val entryPoint: NormalizedPoint,
     val apexPoint: NormalizedPoint,
     val launchAngleDeg: Float,
-    val entryAngleDeg: Float
+    val entryAngleDeg: Float,
+    val swipeDragNormX: Float,
+    val swipeDragNormY: Float
 )

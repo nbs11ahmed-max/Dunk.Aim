@@ -51,6 +51,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.example.physics.DetectionEngineMode
 import com.example.physics.NormalizedPoint
 import com.example.physics.OverlaySettings
 import com.example.physics.TrajectoryColorOption
@@ -70,10 +71,12 @@ fun CalibrationLabScreen(
     settings: OverlaySettings,
     onGravityChange: (Float) -> Unit,
     onPullBackChange: (Float) -> Unit,
+    onThrowPowerChange: (Float) -> Unit,
     onOpacityChange: (Float) -> Unit,
     onStrokeWidthChange: (Float) -> Unit,
     onColorChange: (TrajectoryColorOption) -> Unit,
     onIntervalChange: (Long) -> Unit,
+    onDetectionModeChange: (DetectionEngineMode) -> Unit,
     onShowPullBackChange: (Boolean) -> Unit,
     onShowReticleChange: (Boolean) -> Unit,
     onResetDefaults: () -> Unit,
@@ -185,6 +188,15 @@ fun CalibrationLabScreen(
                     )
 
                     CalibrationSlider(
+                        title = "قوة الرمي التلقائي (طول السحبة)",
+                        valueLabel = "${String.format("%.2f", settings.throwPowerScale)}x",
+                        value = settings.throwPowerScale,
+                        range = 0.55f..1.60f,
+                        accent = NeonOrange,
+                        onValueChange = onThrowPowerChange
+                    )
+
+                    CalibrationSlider(
                         title = "شفافية الخط الشفاف",
                         valueLabel = "${(settings.lineOpacity * 100).toInt()}%",
                         value = settings.lineOpacity,
@@ -252,6 +264,41 @@ fun CalibrationLabScreen(
                             }
                         }
                     }
+
+                    Text(
+                        text = "محرك الذكاء والتعرف على السلة",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val engineLabels = mapOf(
+                            DetectionEngineMode.HYBRID to "هجين ذكي",
+                            DetectionEngineMode.SHAPE_ONLY to "أشكال فوري",
+                            DetectionEngineMode.AI_ONLY to "AI دائماً"
+                        )
+                        DetectionEngineMode.entries.forEach { mode ->
+                            FilterChip(
+                                selected = settings.detectionEngineMode == mode,
+                                onClick = { onDetectionModeChange(mode) },
+                                label = { Text(engineLabels[mode] ?: mode.labelAr) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("engine_mode_${mode.id}")
+                            )
+                        }
+                    }
+                    Text(
+                        text = when (settings.detectionEngineMode) {
+                            DetectionEngineMode.HYBRID -> "الوضع الحالي: تحليل سريع بالأشكال مع تأكيد وتصحيح تلقائي بالذكاء الاصطناعي."
+                            DetectionEngineMode.SHAPE_ONLY -> "الوضع الحالي: تحليل هندسي فوري فائق السرعة بدون اتصال بالشبكة."
+                            DetectionEngineMode.AI_ONLY -> "الوضع الحالي: تحليل مباشر بالذكاء الاصطناعي في كل مسحة (أبطأ قليلاً)."
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = CyberCyan
+                    )
 
                     Text(
                         text = "سرعة المسح في الوضع التلقائي",

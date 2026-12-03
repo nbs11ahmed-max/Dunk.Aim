@@ -4,17 +4,14 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
-import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
  * Computes a physically accurate 2D parabolic aiming arc from the basketball center
- * into the target hoop rim opening, along with the opposite pull-back target point.
- *
- * Works in normalized screen coordinates [0f..1f] adjusted for display aspect ratio
- * so angles and curvature remain visually consistent across portrait/landscape screens.
+ * into the target hoop rim opening, along with the opposite pull-back target point
+ * and calibrated normalized finger-swipe vector for auto-throwing.
  */
 object TrajectorySolver {
 
@@ -23,7 +20,7 @@ object TrajectorySolver {
         hoop: NormalizedPoint,
         hoopAngleDeg: Float,
         settings: OverlaySettings,
-        recommendedArcHeight: Float = 0.75f,
+        recommendedArcHeight: Float = 0.85f,
         aspectRatio: Float = 9f / 16f,
         sampleCount: Int = 36
     ): TrajectorySolution {
@@ -103,13 +100,22 @@ object TrajectorySolver {
             y = pullIsoY.coerceIn(0.05f, 0.96f)
         )
 
+        // Calibrated finger-swipe vector in screen-normalized coordinates (opposite to launch velocity)
+        // Speed vMag in isotropic units maps smoothly to Dunk Shot's pull-back drag distance.
+        val swipeDistanceIso = (vMag * 0.205f * settings.throwPowerScale.coerceIn(0.55f, 1.60f))
+            .coerceIn(0.09f, 0.36f)
+        val swipeDragNormX = -((vx0 / vMag) * swipeDistanceIso) / safeAspect
+        val swipeDragNormY = -((vy0 / vMag) * swipeDistanceIso)
+
         return TrajectorySolution(
             points = points,
             pullBackPoint = pullBackPoint,
             entryPoint = NormalizedPoint(entryX, entryY),
             apexPoint = peakPoint,
             launchAngleDeg = launchAngleDeg,
-            entryAngleDeg = entryAngleDeg
+            entryAngleDeg = entryAngleDeg,
+            swipeDragNormX = swipeDragNormX,
+            swipeDragNormY = swipeDragNormY
         )
     }
 }
