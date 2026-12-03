@@ -276,7 +276,7 @@ fun CalibrationLabScreen(
                     ) {
                         val engineLabels = mapOf(
                             DetectionEngineMode.HYBRID to "هجين ذكي",
-                            DetectionEngineMode.SHAPE_ONLY to "أشكال فوري",
+                            DetectionEngineMode.SHAPE_ONLY to "وحش أوفلاين ⚡",
                             DetectionEngineMode.AI_ONLY to "AI دائماً"
                         )
                         DetectionEngineMode.entries.forEach { mode ->
@@ -292,9 +292,9 @@ fun CalibrationLabScreen(
                     }
                     Text(
                         text = when (settings.detectionEngineMode) {
-                            DetectionEngineMode.HYBRID -> "الوضع الحالي: تحليل سريع بالأشكال مع تأكيد وتصحيح تلقائي بالذكاء الاصطناعي."
-                            DetectionEngineMode.SHAPE_ONLY -> "الوضع الحالي: تحليل هندسي فوري فائق السرعة بدون اتصال بالشبكة."
-                            DetectionEngineMode.AI_ONLY -> "الوضع الحالي: تحليل مباشر بالذكاء الاصطناعي في كل مسحة (أبطأ قليلاً)."
+                            DetectionEngineMode.HYBRID -> "الوضع الحالي: تحليل سريع أوفلاين مع تأكيد بالذكاء الاصطناعي عند الحاجة."
+                            DetectionEngineMode.SHAPE_ONLY -> "الوضع الحالي: وحش الأوفلاين ⚡ — سرعة فائقة بدون إنترنت مع تتبع ثبات الكرة."
+                            DetectionEngineMode.AI_ONLY -> "الوضع الحالي: تحليل مباشر بالذكاء الاصطناعي في كل مسحة (يحتاج إنترنت)."
                         },
                         style = MaterialTheme.typography.labelMedium,
                         color = CyberCyan

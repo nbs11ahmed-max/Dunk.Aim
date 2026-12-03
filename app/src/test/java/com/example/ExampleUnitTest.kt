@@ -95,4 +95,42 @@ class ExampleUnitTest {
         assertEquals(0.74f, result.hoopX, 0.04f)
         assertEquals(0.45f, result.hoopY, 0.04f)
     }
+
+    @Test
+    fun shapeDetector_grayRimFallbackHandlesCustomBallSkinOffline() {
+        val gw = 260
+        val gh = 520
+        val bg = (0xFF shl 24) or (236 shl 16) or (236 shl 8) or 236
+        val pixels = IntArray(gw * gh) { bg }
+
+        fun paintDisc(cx: Float, cy: Float, rx: Float, ry: Float, argb: Int) {
+            for (y in 0 until gh) {
+                for (x in 0 until gw) {
+                    val dx = (x - cx) / rx
+                    val dy = (y - cy) / ry
+                    if (dx * dx + dy * dy <= 1f) {
+                        pixels[y * gw + x] = argb
+                    }
+                }
+            }
+        }
+
+        // Source gray rim with a blue custom ball skin tucked inside at (0.26, 0.68)
+        val grayRim = (0xFF shl 24) or (155 shl 16) or (155 shl 8) or 155
+        val blueBall = (0xFF shl 24) or (40 shl 16) or (140 shl 8) or 235
+        paintDisc(gw * 0.26f, gh * 0.66f, 12f, 12f, blueBall)
+        paintDisc(gw * 0.26f, gh * 0.68f, 24f, 6f, grayRim)
+
+        // Target red-orange oval rim at (0.72, 0.42)
+        val redRim = (0xFF shl 24) or (235 shl 16) or (78 shl 8) or 46
+        paintDisc(gw * 0.72f, gh * 0.42f, 24f, 7f, redRim)
+
+        val result = DunkShotShapeDetector.detectFromGrid(pixels, gw, gh)
+        assertNotNull(result)
+        assertTrue(result!!.gameDetected)
+        assertEquals(0.26f, result.ballX, 0.05f)
+        assertEquals(0.68f, result.ballY, 0.05f)
+        assertEquals(0.72f, result.hoopX, 0.04f)
+        assertEquals(0.42f, result.hoopY, 0.04f)
+    }
 }

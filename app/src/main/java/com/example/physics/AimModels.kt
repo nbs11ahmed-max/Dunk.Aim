@@ -23,8 +23,8 @@ enum class DetectionEngineMode(
     val id: String,
     val labelAr: String
 ) {
-    HYBRID("hybrid", "ذكي هجين (شكل + AI)"),
-    SHAPE_ONLY("shape", "أشكال فوري (أسرع)"),
+    HYBRID("hybrid", "ذكي هجين (أوفلاين + AI)"),
+    SHAPE_ONLY("shape", "وحش الأوفلاين (بدون نت ⚡)"),
     AI_ONLY("ai", "ذكاء اصطناعي دائماً");
 
     companion object {

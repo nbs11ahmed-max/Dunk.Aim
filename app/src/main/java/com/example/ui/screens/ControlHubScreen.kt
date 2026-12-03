@@ -59,8 +59,10 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.filled.Bolt
 import com.example.R
 import com.example.data.OverlayRuntimeSnapshot
+import com.example.physics.DetectionEngineMode
 import com.example.physics.OverlaySettings
 import com.example.ui.theme.AlertRose
 import com.example.ui.theme.CourtCard
@@ -89,6 +91,7 @@ fun ControlHubScreen(
     onToggleAutoScan: (Boolean) -> Unit,
     onAutoScanMaxCountChange: (Int) -> Unit,
     onToggleAutoThrow: (Boolean) -> Unit,
+    onToggleOfflineBeast: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -367,6 +370,58 @@ fun ControlHubScreen(
                         }
                     }
 
+                    // Offline Beast Mode toggle row
+                    val isOfflineBeast = settings.detectionEngineMode == DetectionEngineMode.SHAPE_ONLY
+                    Surface(
+                        color = CourtCardElevated,
+                        shape = MaterialTheme.shapes.medium,
+                        border = if (isOfflineBeast) {
+                            BorderStroke(1.dp, MatrixGreen.copy(alpha = 0.55f))
+                        } else {
+                            null
+                        }
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Bolt,
+                                    contentDescription = null,
+                                    tint = MatrixGreen
+                                )
+                                Column {
+                                    Text(
+                                        text = "وحش الأوفلاين (بدون إنترنت ⚡)",
+                                        style = MaterialTheme.typography.titleMedium
+                                    )
+                                    Text(
+                                        text = "تعرف هندسي فوري فائق الدقة + تتبع السلات المتحركة بدون نت نهائياً",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Switch(
+                                checked = isOfflineBeast,
+                                onCheckedChange = onToggleOfflineBeast,
+                                modifier = Modifier.testTag("offline_beast_switch"),
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Color(0xFF002210),
+                                    checkedTrackColor = MatrixGreen
+                                )
+                            )
+                        }
+                    }
+
                     AnimatedVisibility(visible = runtimeState.lastError != null) {
                         Surface(
                             color = AlertRose.copy(alpha = 0.14f),
@@ -449,7 +504,7 @@ fun ControlHubScreen(
                     StepLine("1", "فعّل صلاحية الظهور فوق التطبيقات (وإمكانية الوصول للرمي التلقائي)، ثم اضغط تشغيل واختر (الشاشة بالكامل / Entire screen).")
                     StepLine("2", "افتح Dunk Shot — استخدم زر (تصغير) لإخفاء القائمة وتحويلها لدائرة عين صغيرة بينما يبقى الخط الشفاف ظاهراً، واضغط العين لإعادتها.")
                     StepLine("3", "حدد عدد مرات التحديث (1 أو 2 مثلاً) ليتوقف التلقائي ويثبت بأعلى دقة دون تشويش، أو اضغط (مسح) يدوياً في أي وقت.")
-                    StepLine("4", "اسحب بنفسك على الخط، أو اضغط (رمي) / فعّل (الرمي التلقائي) ليقوم التطبيق بالسحب والإفلات عنك (يمكنك ضبط القوة من معايرة المسار).")
+                    StepLine("4", "ضغطة واحدة على (رمي) ترمي الكرة فوراً، و(التعليق / الضغط المطوّل) على زر (رمي) يحوّله لرمي تلقائي مستمر ⚡ والتعليق مرة ثانية يعيده للوضع الطبيعي.")
                 }
             }
 

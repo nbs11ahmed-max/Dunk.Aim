@@ -22,6 +22,7 @@ class FloatingControlView(
     private val onScanClick: () -> Unit,
     private val onToggleAutoClick: () -> Unit,
     private val onThrowClick: () -> Unit,
+    private val onThrowLongClick: () -> Unit,
     private val onToggleEditClick: () -> Unit,
     private val onToggleCollapseClick: () -> Unit,
     private val onToggleVisibilityClick: () -> Unit,
@@ -111,10 +112,15 @@ class FloatingControlView(
         }
         expandedContainer.addView(autoButton, marginParams())
 
-        // Auto-throw button
+        // Auto-throw button (tap = single throw, long-press = toggle Beast Auto-Throw!)
         throwButton = createPillButton("رمي", 0xFF073642.toInt(), 0xFF00E5FF.toInt()).apply {
-            contentDescription = "رمي الكرة تلقائياً مع المسار"
+            contentDescription = "ضغطة للرمي، ضغطة مطولة لتفعيل أو إيقاف الرمي التلقائي المستمر"
             setOnClickListener { onThrowClick() }
+            setOnLongClickListener { view ->
+                view.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+                onThrowLongClick()
+                true
+            }
         }
         expandedContainer.addView(throwButton, marginParams())
 
@@ -185,9 +191,16 @@ class FloatingControlView(
     }
 
     fun updateState(snapshot: OverlayRuntimeSnapshot, settings: OverlaySettings) {
+        val isBeastContinuous = settings.autoThrowEnabled && settings.autoScanEnabled
         if (snapshot.isMenuCollapsed) {
             expandedContainer.visibility = View.GONE
             collapsedEyeButton.visibility = View.VISIBLE
+            collapsedEyeButton.setColorFilter(if (isBeastContinuous) 0xFF00E676.toInt() else 0xFF00E5FF.toInt())
+            collapsedEyeButton.background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(0xD9151B24.toInt())
+                setStroke(dp(2), if (isBeastContinuous) 0xCC00E676.toInt() else 0xCC00E5FF.toInt())
+            }
             return
         } else {
             collapsedEyeButton.visibility = View.GONE
@@ -216,10 +229,10 @@ class FloatingControlView(
         }
 
         if (settings.autoScanEnabled) {
-            autoButton.text = if (settings.autoScanMaxCount > 0) {
-                "تلقائي ${snapshot.currentAutoRunPasses}/${settings.autoScanMaxCount}"
-            } else {
+            autoButton.text = if (isBeastContinuous || settings.autoScanMaxCount == 0) {
                 "تلقائي ∞"
+            } else {
+                "تلقائي ${snapshot.currentAutoRunPasses}/${settings.autoScanMaxCount}"
             }
             autoButton.background = pillDrawable(0xFF00E676.toInt())
             autoButton.setTextColor(0xFF002210.toInt())
@@ -235,6 +248,11 @@ class FloatingControlView(
             throwButton.text = "يرمي..."
             throwButton.background = pillDrawable(0xFFFFB020.toInt())
             throwButton.setTextColor(0xFF1A0900.toInt())
+        } else if (isBeastContinuous && throwReady) {
+            throwButton.isEnabled = true
+            throwButton.text = "تلقائي ⚡"
+            throwButton.background = pillDrawable(0xFF00E676.toInt())
+            throwButton.setTextColor(0xFF002210.toInt())
         } else if (throwReady && snapshot.gameDetected) {
             throwButton.isEnabled = true
             throwButton.text = "رمي"

@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.physics.DetectionEngineMode
 import com.example.ui.screens.CalibrationLabScreen
 import com.example.ui.screens.ControlHubScreen
 import com.example.ui.screens.ScreenshotAnalyzerScreen
@@ -171,7 +172,12 @@ fun DunkGuideApp(
                                 onTriggerQuickScan = onTriggerQuickScan,
                                 onToggleAutoScan = viewModel::updateAutoScanEnabled,
                                 onAutoScanMaxCountChange = viewModel::updateAutoScanMaxCount,
-                                onToggleAutoThrow = viewModel::updateAutoThrowEnabled
+                                onToggleAutoThrow = viewModel::updateAutoThrowEnabled,
+                                onToggleOfflineBeast = { offline ->
+                                    viewModel.updateDetectionEngineMode(
+                                        if (offline) DetectionEngineMode.SHAPE_ONLY else DetectionEngineMode.HYBRID
+                                    )
+                                }
                             )
 
                             DunkGuideTab.CALIBRATION -> CalibrationLabScreen(

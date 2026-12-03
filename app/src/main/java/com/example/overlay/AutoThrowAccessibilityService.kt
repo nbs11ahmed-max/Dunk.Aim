@@ -102,21 +102,36 @@ class AutoThrowAccessibilityService : AccessibilityService() {
             sampleCount = 24
         )
 
-        val dragDx = solution.swipeDragNormX * screenW
-        val dragDy = solution.swipeDragNormY * screenH
+        val rawDx = solution.swipeDragNormX * screenW
+        val rawDy = solution.swipeDragNormY * screenH
 
-        // Choose a safe starting anchor in the central play zone so dragging never hits screen edges
-        val startX = (if (dragDx < 0f) screenW * 0.64f else screenW * 0.36f)
-            .coerceIn(screenW * 0.18f, screenW * 0.82f)
-        val startY = (screenH * 0.48f)
+        // Choose a safe starting anchor away from top HUD & screen edges with full drag headroom
+        val startX = (if (rawDx < 0f) screenW * 0.72f else screenW * 0.28f)
+            .coerceIn(screenW * 0.16f, screenW * 0.84f)
+        val startY = (if (rawDy > 0f) screenH * 0.39f else screenH * 0.62f)
+            .coerceIn(screenH * 0.22f, screenH * 0.74f)
 
-        val endX = (startX + dragDx).coerceIn(screenW * 0.09f, screenW * 0.91f)
-        val endY = (startY + dragDy).coerceIn(screenH * 0.18f, screenH * 0.86f)
+        val minSafeX = screenW * 0.08f
+        val maxSafeX = screenW * 0.92f
+        val minSafeY = screenH * 0.16f
+        val maxSafeY = screenH * 0.88f
 
-        val dragPath = Path().apply {
-            moveTo(startX, startY)
-            lineTo(endX, endY)
+        // Proportionally scale (rawDx, rawDy) ONLY if necessary so the exact throw angle is NEVER skewed!
+        var scale = 1f
+        if (rawDx > 0.001f && startX + rawDx > maxSafeX) {
+            scale = kotlin.math.min(scale, (maxSafeX - startX) / rawDx)
+        } else if (rawDx < -0.001f && startX + rawDx < minSafeX) {
+            scale = kotlin.math.min(scale, (minSafeX - startX) / rawDx)
         }
+        if (rawDy > 0.001f && startY + rawDy > maxSafeY) {
+            scale = kotlin.math.min(scale, (maxSafeY - startY) / rawDy)
+        } else if (rawDy < -0.001f && startY + rawDy < minSafeY) {
+            scale = kotlin.math.min(scale, (minSafeY - startY) / rawDy)
+        }
+        val clampedScale = scale.coerceIn(0.25f, 1.0f)
+
+        val endX = startX + rawDx * clampedScale
+        val endY = startY + rawDy * clampedScale
 
         val callback = object : GestureResultCallback() {
             override fun onCompleted(gestureDescription: GestureDescription?) {
@@ -133,32 +148,65 @@ class AutoThrowAccessibilityService : AccessibilityService() {
         OverlayRuntimeState.setThrowInProgress(true)
 
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            // Stage 1: smooth drag to pull-back point (260ms), holding finger down
-            val dragStroke = GestureDescription.StrokeDescription(dragPath, 0L, 260L, true)
-            val dragBuilder = GestureDescription.Builder().addStroke(dragStroke)
-            dispatchGesture(dragBuilder.build(), object : GestureResultCallback() {
-                override fun onCompleted(gestureDescription: GestureDescription?) {
-                    // Stage 2: tiny 80ms settle hold at exact release point, then release!
-                    val holdPath = Path().apply {
-                        moveTo(endX, endY)
-                        lineTo(endX, endY)
+            // Stage 1 (45ms): stationary anchor press at (startX, startY) so Dunk Shot registers P0 cleanly
+            val anchorPath = Path().apply {
+                moveTo(startX, startY)
+                lineTo(startX, startY)
+            }
+            val anchorStroke = GestureDescription.StrokeDescription(anchorPath, 0L, 45L, true)
+            dispatchGesture(
+                GestureDescription.Builder().addStroke(anchorStroke).build(),
+                object : GestureResultCallback() {
+                    override fun onCompleted(gestureDescription: GestureDescription?) {
+                        // Stage 2 (220ms): smooth pull along exact trajectory vector
+                        val dragPath = Path().apply {
+                            moveTo(startX, startY)
+                            lineTo(endX, endY)
+                        }
+                        val dragStroke = anchorStroke.continueStroke(dragPath, 0L, 220L, true)
+                        dispatchGesture(
+                            GestureDescription.Builder().addStroke(dragStroke).build(),
+                            object : GestureResultCallback() {
+                                override fun onCompleted(gestureDescription: GestureDescription?) {
+                                    // Stage 3 (90ms): zero-velocity settle hold then clean release
+                                    val holdPath = Path().apply {
+                                        moveTo(endX, endY)
+                                        lineTo(endX, endY)
+                                    }
+                                    val releaseStroke = dragStroke.continueStroke(holdPath, 0L, 90L, false)
+                                    val ok = dispatchGesture(
+                                        GestureDescription.Builder().addStroke(releaseStroke).build(),
+                                        callback,
+                                        null
+                                    )
+                                    if (!ok) {
+                                        OverlayRuntimeState.setThrowInProgress(false)
+                                        onCompleted(false)
+                                    }
+                                }
+
+                                override fun onCancelled(gestureDescription: GestureDescription?) {
+                                    OverlayRuntimeState.setThrowInProgress(false)
+                                    onCompleted(false)
+                                }
+                            },
+                            null
+                        )
                     }
-                    val releaseStroke = dragStroke.continueStroke(holdPath, 0L, 80L, false)
-                    val releaseBuilder = GestureDescription.Builder().addStroke(releaseStroke)
-                    val ok = dispatchGesture(releaseBuilder.build(), callback, null)
-                    if (!ok) {
+
+                    override fun onCancelled(gestureDescription: GestureDescription?) {
                         OverlayRuntimeState.setThrowInProgress(false)
                         onCompleted(false)
                     }
-                }
-
-                override fun onCancelled(gestureDescription: GestureDescription?) {
-                    OverlayRuntimeState.setThrowInProgress(false)
-                    onCompleted(false)
-                }
-            }, null)
+                },
+                null
+            )
         } else {
-            val stroke = GestureDescription.StrokeDescription(dragPath, 0L, 340L)
+            val dragPath = Path().apply {
+                moveTo(startX, startY)
+                lineTo(endX, endY)
+            }
+            val stroke = GestureDescription.StrokeDescription(dragPath, 0L, 320L)
             val gesture = GestureDescription.Builder().addStroke(stroke).build()
             val ok = dispatchGesture(gesture, callback, null)
             if (!ok) {

@@ -28,11 +28,11 @@ object TrajectorySolver {
         val clampedBallX = ball.x.coerceIn(0.03f, 0.97f)
         val clampedBallY = ball.y.coerceIn(0.05f, 0.95f)
 
-        // Offset slightly above the tilted hoop rim along its normal so the ball drops cleanly inside
+        // Offset slightly above the tilted hoop rim along its outward normal so the ball drops cleanly inside
         val tiltRad = (hoopAngleDeg.coerceIn(-40f, 40f) * PI / 180.0).toFloat()
-        val normalOffset = 0.014f
-        val entryX = (hoop.x + sin(tiltRad) * normalOffset).coerceIn(0.03f, 0.97f)
-        val entryY = (hoop.y - cos(tiltRad) * normalOffset).coerceIn(0.04f, 0.95f)
+        val normalOffset = 0.018f
+        val entryX = (hoop.x + sin(tiltRad) * normalOffset).coerceIn(0.05f, 0.95f)
+        val entryY = (hoop.y - cos(tiltRad) * normalOffset).coerceIn(0.05f, 0.94f)
 
         // Work in aspect-corrected isotropic space (X scaled by aspectRatio, Y in [0..1])
         val bx = clampedBallX * safeAspect
@@ -44,12 +44,21 @@ object TrajectorySolver {
         val dy = hy - by
         val dist = sqrt(dx * dx + dy * dy).coerceAtLeast(0.05f)
 
-        // Arc clearance above the higher of ball/hoop, scaled by user gravity calibration & AI tip
-        val arcLift = (0.11f + dist * 0.34f) *
-            recommendedArcHeight.coerceIn(0.45f, 1.45f) *
-            settings.gravityScale.coerceIn(0.55f, 1.85f)
+        // If the hoop mouth tilts away from the ball, give extra vertical clearance so we drop over the near rim
+        val tiltsAwayFromBall = (dx > 0.02f && sin(tiltRad) > 0.06f) ||
+            (dx < -0.02f && sin(tiltRad) < -0.06f)
+        val tiltBoost = if (tiltsAwayFromBall) 1.14f else 1.0f
 
-        val apexY = min(by, hy) - arcLift
+        // Direct swish-first arc clearance: steep enough to drop cleanly into the rim without skimming walls
+        val rawArcLift = (0.105f + dist * 0.31f) *
+            recommendedArcHeight.coerceIn(0.45f, 1.45f) *
+            settings.gravityScale.coerceIn(0.55f, 1.85f) *
+            tiltBoost
+
+        // Keep apex safely inside visible playfield (below top HUD bar at ~0.08f)
+        val minAllowedApexY = 0.09f
+        val desiredApexY = min(by, hy) - rawArcLift
+        val apexY = desiredApexY.coerceAtLeast(minAllowedApexY)
         val rise = (by - apexY).coerceAtLeast(0.03f)
         val drop = (hy - apexY).coerceAtLeast(0.03f)
 
@@ -90,7 +99,7 @@ object TrajectorySolver {
 
         // Pull-back guide point directly opposite the initial launch direction (vx0, vy0)
         val vMag = sqrt(vx0 * vx0 + vy0 * vy0).coerceAtLeast(0.001f)
-        val pullLength = (0.11f + dist * 0.22f).coerceIn(0.08f, 0.24f) *
+        val pullLength = (0.105f + dist * 0.21f).coerceIn(0.08f, 0.23f) *
             settings.pullBackMultiplier.coerceIn(0.55f, 1.65f)
         val pullIsoX = bx - (vx0 / vMag) * pullLength
         val pullIsoY = by - (vy0 / vMag) * pullLength
@@ -100,10 +109,11 @@ object TrajectorySolver {
             y = pullIsoY.coerceIn(0.05f, 0.96f)
         )
 
-        // Calibrated finger-swipe vector in screen-normalized coordinates (opposite to launch velocity)
-        // Speed vMag in isotropic units maps smoothly to Dunk Shot's pull-back drag distance.
-        val swipeDistanceIso = (vMag * 0.205f * settings.throwPowerScale.coerceIn(0.55f, 1.60f))
-            .coerceIn(0.09f, 0.36f)
+        // Calibrated finger-swipe vector in screen-normalized coordinates (opposite to launch velocity).
+        // Tuned specifically to Dunk Shot's drag-to-impulse curve (0.128x isotropic) so throws drop
+        // cleanly into the hoop instead of overshooting into side walls.
+        val swipeDistanceIso = (vMag * 0.128f * settings.throwPowerScale.coerceIn(0.55f, 1.60f))
+            .coerceIn(0.072f, 0.245f)
         val swipeDragNormX = -((vx0 / vMag) * swipeDistanceIso) / safeAspect
         val swipeDragNormY = -((vy0 / vMag) * swipeDistanceIso)
 
