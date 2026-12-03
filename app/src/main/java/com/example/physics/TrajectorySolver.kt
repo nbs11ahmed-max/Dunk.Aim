@@ -1,0 +1,115 @@
+package com.example.physics
+
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+/**
+ * Computes a physically accurate 2D parabolic aiming arc from the basketball center
+ * into the target hoop rim opening, along with the opposite pull-back target point.
+ *
+ * Works in normalized screen coordinates [0f..1f] adjusted for display aspect ratio
+ * so angles and curvature remain visually consistent across portrait/landscape screens.
+ */
+object TrajectorySolver {
+
+    fun solve(
+        ball: NormalizedPoint,
+        hoop: NormalizedPoint,
+        hoopAngleDeg: Float,
+        settings: OverlaySettings,
+        recommendedArcHeight: Float = 0.75f,
+        aspectRatio: Float = 9f / 16f,
+        sampleCount: Int = 36
+    ): TrajectorySolution {
+        val safeAspect = aspectRatio.coerceIn(0.35f, 2.5f)
+        val clampedBallX = ball.x.coerceIn(0.03f, 0.97f)
+        val clampedBallY = ball.y.coerceIn(0.05f, 0.95f)
+
+        // Offset slightly above the tilted hoop rim along its normal so the ball drops cleanly inside
+        val tiltRad = (hoopAngleDeg.coerceIn(-40f, 40f) * PI / 180.0).toFloat()
+        val normalOffset = 0.014f
+        val entryX = (hoop.x + sin(tiltRad) * normalOffset).coerceIn(0.03f, 0.97f)
+        val entryY = (hoop.y - cos(tiltRad) * normalOffset).coerceIn(0.04f, 0.95f)
+
+        // Work in aspect-corrected isotropic space (X scaled by aspectRatio, Y in [0..1])
+        val bx = clampedBallX * safeAspect
+        val by = clampedBallY
+        val hx = entryX * safeAspect
+        val hy = entryY
+
+        val dx = hx - bx
+        val dy = hy - by
+        val dist = sqrt(dx * dx + dy * dy).coerceAtLeast(0.05f)
+
+        // Arc clearance above the higher of ball/hoop, scaled by user gravity calibration & AI tip
+        val arcLift = (0.09f + dist * 0.30f) *
+            recommendedArcHeight.coerceIn(0.45f, 1.45f) *
+            settings.gravityScale.coerceIn(0.55f, 1.85f)
+
+        val apexY = min(by, hy) - arcLift
+        val rise = (by - apexY).coerceAtLeast(0.03f)
+        val drop = (hy - apexY).coerceAtLeast(0.03f)
+
+        // Normalized gravity constant g = 2.0 in isotropic units
+        val g = 2.0f * settings.gravityScale.coerceIn(0.55f, 1.85f)
+        val tUp = sqrt(2f * rise / g)
+        val tDown = sqrt(2f * drop / g)
+        val totalTime = (tUp + tDown).coerceAtLeast(0.08f)
+
+        val vy0 = -sqrt(2f * g * rise)
+        val vx0 = dx / totalTime
+
+        val points = ArrayList<NormalizedPoint>(sampleCount + 1)
+        var peakPoint = NormalizedPoint(clampedBallX, clampedBallY)
+        var minNormY = Float.MAX_VALUE
+
+        for (i in 0..sampleCount) {
+            val t = totalTime * (i.toFloat() / sampleCount.toFloat())
+            val px = bx + vx0 * t
+            val py = by + vy0 * t + 0.5f * g * t * t
+            val normPt = NormalizedPoint(
+                x = (px / safeAspect).coerceIn(0.01f, 0.99f),
+                y = py.coerceIn(0.01f, 0.99f)
+            )
+            points.add(normPt)
+            if (normPt.y < minNormY) {
+                minNormY = normPt.y
+                peakPoint = normPt
+            }
+        }
+
+        // Launch angle relative to horizontal
+        val launchAngleDeg = (-atan2(vy0.toDouble(), vx0.toDouble()) * 180.0 / PI).toFloat()
+
+        // Entry velocity at t = totalTime
+        val vyEnd = vy0 + g * totalTime
+        val entryAngleDeg = (atan2(vyEnd.toDouble(), abs(vx0).toDouble()) * 180.0 / PI).toFloat()
+
+        // Pull-back guide point directly opposite the initial launch direction (vx0, vy0)
+        val vMag = sqrt(vx0 * vx0 + vy0 * vy0).coerceAtLeast(0.001f)
+        val pullLength = (0.11f + dist * 0.22f).coerceIn(0.08f, 0.24f) *
+            settings.pullBackMultiplier.coerceIn(0.55f, 1.65f)
+        val pullIsoX = bx - (vx0 / vMag) * pullLength
+        val pullIsoY = by - (vy0 / vMag) * pullLength
+
+        val pullBackPoint = NormalizedPoint(
+            x = (pullIsoX / safeAspect).coerceIn(0.03f, 0.97f),
+            y = pullIsoY.coerceIn(0.05f, 0.96f)
+        )
+
+        return TrajectorySolution(
+            points = points,
+            pullBackPoint = pullBackPoint,
+            entryPoint = NormalizedPoint(entryX, entryY),
+            apexPoint = peakPoint,
+            launchAngleDeg = launchAngleDeg,
+            entryAngleDeg = entryAngleDeg
+        )
+    }
+}

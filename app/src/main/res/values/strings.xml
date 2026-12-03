@@ -1,0 +1,24 @@
+<resources>
+    <string name="app_name">DunkGuide</string>
+    <string name="app_subtitle">مساعد التصويب الذكي فوق التطبيقات</string>
+    <string name="hero_banner_desc">صورة توضيحية لمسار تصويب كرة السلة الذكي</string>
+    <string name="notif_channel_name">مساعد التصويب العائم</string>
+    <string name="notif_channel_desc">إشعار تشغيل الطبقة الشفافة والتقاط الشاشة فوق لعبة Dunk Shot</string>
+    <string name="notif_title">DunkGuide يعمل في الخلفية</string>
+    <string name="notif_body">الطبقة الشفافة جاهزة فوق التطبيقات — اضغط مسح لتحليل السلة.</string>
+    <string name="notif_action_stop">إيقاف المساعد</string>
+    <string name="tab_control">لوحة التشغيل</string>
+    <string name="tab_calibration">معايرة المسار</string>
+    <string name="tab_analyzer">محلل الصور</string>
+    <string name="status_overlay_active">المساعد العائم نشط فوق التطبيقات</string>
+    <string name="status_overlay_idle">المساعد متوقف — فعّل الأذونات وابدأ</string>
+    <string name="perm_overlay_title">الظهور فوق التطبيقات</string>
+    <string name="perm_overlay_desc">مطلوب لرسم خط المسار الشفاف وأزرار التحكم فوق لعبة Dunk Shot</string>
+    <string name="perm_notif_title">إشعارات الخدمة</string>
+    <string name="perm_notif_desc">يضمن استمرار خدمة الالتقاط بدون إغلاق من النظام</string>
+    <string name="btn_grant">تفعيل</string>
+    <string name="btn_granted">مفعّل</string>
+    <string name="btn_start_overlay">تشغيل المساعد فوق اللعبة</string>
+    <string name="btn_start_manual_overlay">تشغيل بدون التقاط شاشة (يدوي)</string>
+    <string name="btn_stop_overlay">إيقاف المساعد العائم</string>
+</resources>
