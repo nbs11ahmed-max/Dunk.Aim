@@ -91,12 +91,12 @@ class VisionAimAnalyzer {
             """
             You are a precision computer-vision detector for the mobile game "Dunk Shot".
             In Dunk Shot, two basketball hoops are visible on screen:
-            - The SOURCE HOOP holds the basketball inside its white net (its rim is gray, or red-orange only at score 0).
-            - The TARGET HOOP is the EMPTY hoop with a BRIGHT RED-ORANGE oval rim and white net (it may have a floating yellow star above it or a vertical red backboard bar beside it).
-            Locate:
-            1. ballX, ballY: exact normalized [0.0..1.0] center of the basketball inside the source hoop.
-            2. hoopX, hoopY: exact normalized [0.0..1.0] center of the EMPTY TARGET HOOP's red-orange oval rim opening (NOT the hoop holding the ball, NOT the net bottom, NOT the floating star, NOT the backboard).
-            3. Ignore top HUD elements (pause icon, score number, top-right star counter) and ignore any small dotted aiming line or "PERFECT" text.
+            - The OCCUPIED SOURCE HOOP holds the basketball sitting inside its white net (often deep inside the net partially covered by white mesh strings; its rim is usually gray, or red-orange at score 0).
+            - The EMPTY TARGET HOOP has NO ball inside its net, features a BRIGHT RED-ORANGE oval rim and an empty white net (it may have a floating yellow star above it or a vertical red backboard bar beside it).
+            Locate carefully:
+            1. ballX, ballY: exact normalized [0.0..1.0] center of the basketball inside the occupied source hoop (look closely behind white net strings if tucked deep in the basket).
+            2. hoopX, hoopY: exact normalized [0.0..1.0] center of the COMPLETELY EMPTY TARGET HOOP's red-orange oval rim opening (NEVER pick the hoop holding the ball, NEVER pick the net bottom, star, or backboard).
+            3. Ignore any floating assistant pill menu or circular eye button on the side/edge of the screen (DunkGuide overlay), ignore top HUD elements (pause icon, score number, top-right star counter), and ignore aiming dots.
             4. Estimate hoopAngleDeg (-40 to +40 degrees) where 0 is flat horizontal.
             5. Provide a concise Arabic tactical note in shotNote (max 8 words).
             If no Dunk Shot / basketball hoop game scene is visible, set gameDetected=false and confidence=0.0.

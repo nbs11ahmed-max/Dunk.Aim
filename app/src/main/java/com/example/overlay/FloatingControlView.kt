@@ -90,8 +90,8 @@ class FloatingControlView(
         setupDragOrClickListener(dragHandle, onTap = null)
         expandedContainer.addView(dragHandle)
 
-        // Scan / Reconnect button
-        scanButton = createPillButton("مسح", 0xFFFF6B1A.toInt(), 0xFF1A0900.toInt()).apply {
+        // Scan / Reconnect button (Cool Electric Blue — never orange so it won't mimic the basketball)
+        scanButton = createPillButton("مسح", 0xFF1E88E5.toInt(), 0xFFFFFFFF.toInt()).apply {
             contentDescription = "تحليل الشاشة ورسم المسار"
             setOnClickListener { onScanClick() }
         }
@@ -150,11 +150,11 @@ class FloatingControlView(
         }
         expandedContainer.addView(lineToggleButton, marginParams())
 
-        // Close overlay
+        // Close overlay (Cool neutral slate so no red/orange pixels appear on floating menu)
         closeButton = ImageButton(context).apply {
             setImageResource(android.R.drawable.ic_menu_close_clear_cancel)
-            setColorFilter(0xFFFF4D6D.toInt())
-            background = pillDrawable(0xFF2D1920.toInt())
+            setColorFilter(0xFFB0BEC5.toInt())
+            background = pillDrawable(0xFF1F2633.toInt())
             minimumWidth = dp(52)
             minimumHeight = dp(40)
             contentDescription = "إغلاق المساعد العائم"
@@ -216,15 +216,15 @@ class FloatingControlView(
             scanButton.isEnabled = true
             scanButton.alpha = 1f
             scanButton.text = "ربط"
-            scanButton.background = pillDrawable(0xFFFFB020.toInt())
-            scanButton.setTextColor(0xFF1A0900.toInt())
+            scanButton.background = pillDrawable(0xFF5E35B1.toInt())
+            scanButton.setTextColor(0xFFFFFFFF.toInt())
             scanProgress.visibility = View.GONE
         } else {
             scanButton.isEnabled = true
             scanButton.alpha = 1f
             scanButton.text = "مسح"
-            scanButton.background = pillDrawable(0xFFFF6B1A.toInt())
-            scanButton.setTextColor(0xFF1A0900.toInt())
+            scanButton.background = pillDrawable(0xFF1E88E5.toInt())
+            scanButton.setTextColor(0xFFFFFFFF.toInt())
             scanProgress.visibility = View.GONE
         }
 
@@ -246,8 +246,8 @@ class FloatingControlView(
         if (snapshot.isThrowInProgress) {
             throwButton.isEnabled = false
             throwButton.text = "يرمي..."
-            throwButton.background = pillDrawable(0xFFFFB020.toInt())
-            throwButton.setTextColor(0xFF1A0900.toInt())
+            throwButton.background = pillDrawable(0xFF0288D1.toInt())
+            throwButton.setTextColor(0xFFFFFFFF.toInt())
         } else if (isBeastContinuous && throwReady) {
             throwButton.isEnabled = true
             throwButton.text = "تلقائي ⚡"

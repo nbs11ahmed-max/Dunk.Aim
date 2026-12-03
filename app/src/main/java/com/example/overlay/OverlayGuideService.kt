@@ -460,10 +460,17 @@ class OverlayGuideService : Service() {
                     return@launch
                 }
 
+                val ignoreBounds = getControlViewIgnoreBounds()
                 val detection: AimDetectionResult? = try {
                     when (currentSettings.detectionEngineMode) {
                         DetectionEngineMode.SHAPE_ONLY -> withContext(Dispatchers.Default) {
-                            DunkShotShapeDetector.detect(bitmap)
+                            DunkShotShapeDetector.detect(
+                                bitmap = bitmap,
+                                ignoreLeft = ignoreBounds[0],
+                                ignoreTop = ignoreBounds[1],
+                                ignoreRight = ignoreBounds[2],
+                                ignoreBottom = ignoreBounds[3]
+                            )
                         }
                         DetectionEngineMode.AI_ONLY -> {
                             if (!allowAiFallback && isAutoMode) {
@@ -476,7 +483,13 @@ class OverlayGuideService : Service() {
                         }
                         DetectionEngineMode.HYBRID -> {
                             val fastShape = withContext(Dispatchers.Default) {
-                                DunkShotShapeDetector.detect(bitmap)
+                                DunkShotShapeDetector.detect(
+                                    bitmap = bitmap,
+                                    ignoreLeft = ignoreBounds[0],
+                                    ignoreTop = ignoreBounds[1],
+                                    ignoreRight = ignoreBounds[2],
+                                    ignoreBottom = ignoreBounds[3]
+                                )
                             }
                             if (fastShape != null) {
                                 fastShape
@@ -636,6 +649,27 @@ class OverlayGuideService : Service() {
             hoopY = targetHoopY,
             hoopAngleDeg = samples.sumOf { it.hoopAngleDeg.toDouble() }.toFloat() / n
         )
+    }
+
+    private fun getControlViewIgnoreBounds(): FloatArray {
+        val view = controlView ?: return floatArrayOf(-1f, -1f, -1f, -1f)
+        if (view.width <= 0 || view.height <= 0 || view.visibility != View.VISIBLE) {
+            return floatArrayOf(-1f, -1f, -1f, -1f)
+        }
+        val (screenW, screenH) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val rect = windowManager.maximumWindowMetrics.bounds
+            rect.width().toFloat().coerceAtLeast(1f) to rect.height().toFloat().coerceAtLeast(1f)
+        } else {
+            val dm = resources.displayMetrics
+            dm.widthPixels.toFloat().coerceAtLeast(1f) to dm.heightPixels.toFloat().coerceAtLeast(1f)
+        }
+        val loc = IntArray(2)
+        view.getLocationOnScreen(loc)
+        val left = (loc[0] / screenW).coerceIn(0f, 1f)
+        val top = (loc[1] / screenH).coerceIn(0f, 1f)
+        val right = ((loc[0] + view.width) / screenW).coerceIn(0f, 1f)
+        val bottom = ((loc[1] + view.height) / screenH).coerceIn(0f, 1f)
+        return floatArrayOf(left, top, right, bottom)
     }
 
     private fun createNotificationChannel() {

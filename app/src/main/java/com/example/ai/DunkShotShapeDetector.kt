@@ -43,7 +43,13 @@ object DunkShotShapeDetector {
         val score: Float
     )
 
-    fun detect(bitmap: Bitmap): AimDetectionResult? {
+    fun detect(
+        bitmap: Bitmap,
+        ignoreLeft: Float = -1f,
+        ignoreTop: Float = -1f,
+        ignoreRight: Float = -1f,
+        ignoreBottom: Float = -1f
+    ): AimDetectionResult? {
         if (bitmap.width < 120 || bitmap.height < 180) return null
 
         val targetW = 260
@@ -62,10 +68,32 @@ object DunkShotShapeDetector {
                 pixels[base + gx] = rowPixels[gx * step]
             }
         }
-        return detectFromGrid(pixels, gw, gh)
+        return detectFromGrid(
+            pixels = pixels,
+            gw = gw,
+            gh = gh,
+            ignoreLeft = ignoreLeft,
+            ignoreTop = ignoreTop,
+            ignoreRight = ignoreRight,
+            ignoreBottom = ignoreBottom
+        )
     }
 
-    fun detectFromGrid(pixels: IntArray, gw: Int, gh: Int): AimDetectionResult? {
+    private data class RimOccupancy(
+        val orangeInsideCount: Int,
+        val orangeCenterX: Float,
+        val orangeCenterY: Float
+    )
+
+    fun detectFromGrid(
+        pixels: IntArray,
+        gw: Int,
+        gh: Int,
+        ignoreLeft: Float = -1f,
+        ignoreTop: Float = -1f,
+        ignoreRight: Float = -1f,
+        ignoreBottom: Float = -1f
+    ): AimDetectionResult? {
         if (gw < 80 || gh < 120 || pixels.size < gw * gh) return null
 
         // Playfield bounds: skip top HUD (pause, stars, score) and bottom edge
@@ -73,6 +101,12 @@ object DunkShotShapeDetector {
         val yEnd = (gh * 0.89f).toInt()
         val xStart = (gw * 0.03f).toInt()
         val xEnd = (gw * 0.97f).toInt()
+
+        val hasIgnoreRect = ignoreRight > ignoreLeft && ignoreBottom > ignoreTop
+        val igX0 = if (hasIgnoreRect) ((ignoreLeft - 0.015f) * gw).toInt() else -1
+        val igX1 = if (hasIgnoreRect) ((ignoreRight + 0.015f) * gw).toInt() else -1
+        val igY0 = if (hasIgnoreRect) ((ignoreTop - 0.01f) * gh).toInt() else -1
+        val igY1 = if (hasIgnoreRect) ((ignoreBottom + 0.01f) * gh).toInt() else -1
 
         var bgCount = 0
         var totalSampled = 0
@@ -83,7 +117,10 @@ object DunkShotShapeDetector {
 
         for (gy in yStart until yEnd) {
             val rowOffset = gy * gw
+            val inIgnoreY = hasIgnoreRect && gy in igY0..igY1
             for (gx in xStart until xEnd) {
+                if (inIgnoreY && gx in igX0..igX1) continue
+
                 val idx = rowOffset + gx
                 val c = pixels[idx]
                 val r = (c ushr 16) and 0xFF
@@ -97,98 +134,122 @@ object DunkShotShapeDetector {
                     bgCount++
                 }
 
-                // Target hoop red-orange rim (#E85234 / #FF4A2A)
-                if (r >= 178 && (r - b) >= 82 && (r - g) >= 44 && g in 30..148) {
+                // Target hoop red-orange rim (#E85234 / #FF4A2A): red-dominant (g/r <= 0.41)
+                val grRatio = if (r > 0) g.toFloat() / r.toFloat() else 1f
+                val isRimRed = r >= 175 && (r - b) >= 78 && (r - g) >= 92 && g in 25..118 && grRatio <= 0.41f
+                if (isRimRed) {
                     rimMask[idx] = true
                 }
 
-                // Classic or fiery basketball orange (#EB7618..#FFA024), excludes pale yellow stars
-                if (r >= 180 && g in 68..195 && b <= 88 && (r - b) >= 102) {
-                    val grRatio = g.toFloat() / r.toFloat()
-                    if (grRatio in 0.34f..0.80f) {
-                        rawBallMask[idx] = true
-                    }
+                // Classic or fiery basketball warm orange (#EB7618..#FFA024): orange-dominant (g/r in 0.42..0.82)
+                if (!isRimRed && r >= 178 && g in 74..198 && b <= 90 && (r - b) >= 100 && grRatio in 0.42f..0.82f) {
+                    rawBallMask[idx] = true
                 }
 
-                // Gray hoop rim (#858585..#B8B8B8)
-                if ((maxC - minC) <= 24 && r in 110..195) {
+                // Gray source hoop rim (#6E6E6E..#C2C2C2)
+                if ((maxC - minC) <= 26 && r in 105..198) {
                     grayMask[idx] = true
                 }
             }
         }
 
-        if (totalSampled == 0 || bgCount.toFloat() / totalSampled.toFloat() < 0.50f) {
+        if (totalSampled == 0 || bgCount.toFloat() / totalSampled.toFloat() < 0.48f) {
             return null
         }
-
-        // Bridge 1px white net lines crossing over the basketball inside the hoop
-        val bridgedBallMask = dilateMask(rawBallMask, gw, gh, yStart, yEnd, xStart, xEnd, radius = 1)
 
         val minRimPx = max(14, (gw * gh) / 3600)
-        val minBallPx = max(26, (gw * gh) / 2000)
-        val rimComponents = extractComponents(rimMask, gw, gh, yStart, yEnd, xStart, xEnd, minCount = minRimPx)
-        if (rimComponents.isEmpty()) {
+        val minBallPx = max(22, (gw * gh) / 2300)
+
+        // Bridge 1px breaks in rims caused by net threads, and 2px breaks over deep-in-net balls
+        val bridgedRimMask = dilateMask(rimMask, gw, gh, yStart, yEnd, xStart, xEnd, radius = 1)
+        val bridgedGrayMask = dilateMask(grayMask, gw, gh, yStart, yEnd, xStart, xEnd, radius = 1)
+        val bridgedBallMask = dilateMask(rawBallMask, gw, gh, yStart, yEnd, xStart, xEnd, radius = 2)
+
+        val redRims = extractComponents(bridgedRimMask, gw, gh, yStart, yEnd, xStart, xEnd, minCount = minRimPx)
+            .mapNotNull { extractRimFromComponent(it, gw, gh) }
+        if (redRims.isEmpty()) {
             return null
         }
+
+        val grayRims = extractComponents(bridgedGrayMask, gw, gh, yStart, yEnd, xStart, xEnd, minCount = minRimPx)
+            .mapNotNull { extractRimFromComponent(it, gw, gh) }
 
         val ballComponents = extractComponents(bridgedBallMask, gw, gh, yStart, yEnd, xStart, xEnd, minCount = minBallPx)
 
+        // 1. Check whether any gray source hoop holds basketball pixels inside its basket pocket
+        val grayWithBall = grayRims
+            .map { rim -> rim to measureRimOccupancy(rim, rawBallMask, gw, gh) }
+            .maxByOrNull { (rim, occ) -> occ.orangeInsideCount * 2f + rim.score * 10f }
+
+        // 2. Score global bridged orange ball blobs, strongly rewarding sitting inside/on a detected rim
         val bestBall = ballComponents
             .mapNotNull { comp ->
                 val aspect = comp.width.toFloat() / comp.height.toFloat().coerceAtLeast(1f)
                 val normW = comp.width.toFloat() / gw.toFloat()
                 val normH = comp.height.toFloat() / gh.toFloat()
-                if (aspect !in 0.45f..1.85f) return@mapNotNull null
-                if (normW !in 0.042f..0.25f || normH !in 0.022f..0.17f) return@mapNotNull null
+                if (aspect !in 0.42f..1.90f) return@mapNotNull null
+                if (normW !in 0.036f..0.26f || normH !in 0.020f..0.18f) return@mapNotNull null
 
                 val nearbyRimScore = countSurroundingRimSupport(
                     comp.boxCenterX.toInt(),
                     comp.boxCenterY.toInt(),
-                    radius = (gw * 0.092f).toInt(),
+                    radius = (gw * 0.095f).toInt(),
                     gw = gw,
                     gh = gh,
                     grayMask = grayMask,
                     rimMask = rimMask
                 )
-                val areaTarget = (gw * 0.095f) * (gw * 0.095f) * 0.72f
+                val areaTarget = (gw * 0.098f) * (gw * 0.098f) * 0.78f
                 val sizeScore = 1f - (abs(comp.count - areaTarget) / (areaTarget * 2.5f)).coerceIn(0f, 0.7f)
                 val circularityScore = 1f - abs(aspect - 1.0f).coerceAtMost(0.6f)
-                val totalScore = sizeScore + circularityScore * 0.4f + (nearbyRimScore.coerceAtMost(50) / 50f) * 1.4f
-                comp to totalScore
+                val totalScore = sizeScore + circularityScore * 0.4f + (nearbyRimScore.coerceAtMost(60) / 60f) * 1.8f
+                Triple(comp, totalScore, nearbyRimScore)
             }
             .maxByOrNull { it.second }
-            ?.first
 
-        // Offline Fallback: if a custom ball skin or heavy flame effect hides the orange ball,
-        // locate the gray source hoop rim directly!
-        val (ballNormX, ballNormY, usedGrayFallback) = if (bestBall != null) {
-            Triple(
-                (bestBall.boxCenterX / gw.toFloat()).coerceIn(0.04f, 0.96f),
-                (bestBall.boxCenterY / gh.toFloat()).coerceIn(0.08f, 0.92f),
-                false
-            )
-        } else {
-            val bridgedGrayMask = dilateMask(grayMask, gw, gh, yStart, yEnd, xStart, xEnd, radius = 1)
-            val grayRims = extractComponents(bridgedGrayMask, gw, gh, yStart, yEnd, xStart, xEnd, minCount = minRimPx)
-                .mapNotNull { extractRimFromComponent(it, gw, gh) }
-            val bestGray = grayRims.maxByOrNull { it.score } ?: return null
-            Triple(bestGray.normX, (bestGray.normY - 0.008f).coerceIn(0.08f, 0.92f), true)
+        val (ballNormX, ballNormY, usedGrayFallback) = when {
+            // Deep-in-net confirmation inside gray source hoop
+            grayWithBall != null && grayWithBall.second.orangeInsideCount >= 5 -> {
+                val (rim, occ) = grayWithBall
+                val bx = (occ.orangeCenterX * 0.65f + rim.normX * 0.35f).coerceIn(0.04f, 0.96f)
+                val by = (occ.orangeCenterY * 0.65f + (rim.normY - 0.005f) * 0.35f).coerceIn(0.08f, 0.92f)
+                Triple(bx, by, false)
+            }
+            // Clear orange basketball with rim proximity (or fallback when only ball blob passes)
+            bestBall != null && (bestBall.third > 0 || grayRims.isEmpty()) -> {
+                val comp = bestBall.first
+                Triple(
+                    (comp.boxCenterX / gw.toFloat()).coerceIn(0.04f, 0.96f),
+                    (comp.boxCenterY / gh.toFloat()).coerceIn(0.08f, 0.92f),
+                    false
+                )
+            }
+            // Custom ball skin or heavily occluded ball sitting inside gray source rim
+            grayRims.isNotEmpty() -> {
+                val bestGray = grayRims.maxByOrNull { it.score }!!
+                Triple(bestGray.normX, (bestGray.normY - 0.008f).coerceIn(0.08f, 0.92f), true)
+            }
+            else -> return null
         }
 
-        val rimCandidates = rimComponents.mapNotNull { comp ->
-            extractRimFromComponent(comp, gw, gh)
-        }.filter { rim ->
+        // 3. Strictly target the EMPTY red-orange hoop (exclude any hoop containing the basketball!)
+        val candidateRims = redRims.filter { rim ->
             val dist = hypot(rim.normX - ballNormX, rim.normY - ballNormY)
             dist >= 0.14f
         }
+        if (candidateRims.isEmpty()) return null
 
-        val targetRim = rimCandidates.maxByOrNull { it.score } ?: return null
+        val emptyTargetRims = candidateRims.filter { rim ->
+            measureRimOccupancy(rim, rawBallMask, gw, gh).orangeInsideCount <= 5
+        }
+        val targetRim = (if (emptyTargetRims.isNotEmpty()) emptyTargetRims else candidateRims)
+            .maxByOrNull { it.score } ?: return null
 
         val note = when {
-            usedGrayFallback -> "وضع الأوفلاين ⚡ — رصد السلة بدون إنترنت"
-            abs(targetRim.angleDeg) >= 12f -> "سلة مائلة — تم قفل القوس بدقة"
-            targetRim.normY < ballNormY - 0.25f -> "سلة مرتفعة — المسار جاهز للتصويب"
-            else -> "تم رصد الكرة والسلة بدقة الشكل"
+            usedGrayFallback -> "وضع الأوفلاين ⚡ — رصد السلة الفارغة بدقة"
+            abs(targetRim.angleDeg) >= 12f -> "سلة فارغة مائلة — تم قفل القوس بدقة"
+            targetRim.normY < ballNormY - 0.25f -> "سلة فارغة مرتفعة — جاهز للرمي"
+            else -> "تم رصد الكرة والسلة الفارغة بدقة"
         }
 
         return AimDetectionResult(
@@ -199,9 +260,44 @@ object DunkShotShapeDetector {
             hoopY = targetRim.normY,
             hoopAngleDeg = targetRim.angleDeg,
             recommendedArcHeight = if (abs(targetRim.angleDeg) > 10f) 0.96f else 0.85f,
-            confidence = if (usedGrayFallback) 0.88f else 0.95f,
+            confidence = if (usedGrayFallback) 0.90f else 0.96f,
             shotNote = note
         )
+    }
+
+    private fun measureRimOccupancy(
+        rim: RimCandidate,
+        rawBallMask: BooleanArray,
+        gw: Int,
+        gh: Int
+    ): RimOccupancy {
+        val x0 = ((rim.normX - 0.085f) * gw).toInt().coerceIn(0, gw - 1)
+        val x1 = ((rim.normX + 0.085f) * gw).toInt().coerceIn(0, gw - 1)
+        val y0 = ((rim.normY - 0.032f) * gh).toInt().coerceIn(0, gh - 1)
+        val y1 = ((rim.normY + 0.055f) * gh).toInt().coerceIn(0, gh - 1)
+
+        var count = 0
+        var sumX = 0L
+        var sumY = 0L
+        for (y in y0..y1) {
+            val row = y * gw
+            for (x in x0..x1) {
+                if (rawBallMask[row + x]) {
+                    count++
+                    sumX += x
+                    sumY += y
+                }
+            }
+        }
+        return if (count > 0) {
+            RimOccupancy(
+                orangeInsideCount = count,
+                orangeCenterX = (sumX.toFloat() / count) / gw.toFloat(),
+                orangeCenterY = (sumY.toFloat() / count) / gh.toFloat()
+            )
+        } else {
+            RimOccupancy(0, rim.normX, rim.normY)
+        }
     }
 
     private fun dilateMask(

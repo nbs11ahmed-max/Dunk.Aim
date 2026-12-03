@@ -133,4 +133,62 @@ class ExampleUnitTest {
         assertEquals(0.72f, result.hoopX, 0.04f)
         assertEquals(0.42f, result.hoopY, 0.04f)
     }
+
+    @Test
+    fun shapeDetector_ignoresFloatingMenuBoundsAndTargetsEmptyHoop() {
+        val gw = 260
+        val gh = 520
+        val bg = (0xFF shl 24) or (236 shl 16) or (236 shl 8) or 236
+        val pixels = IntArray(gw * gh) { bg }
+
+        fun paintDisc(cx: Float, cy: Float, rx: Float, ry: Float, argb: Int) {
+            for (y in 0 until gh) {
+                for (x in 0 until gw) {
+                    val dx = (x - cx) / rx
+                    val dy = (y - cy) / ry
+                    if (dx * dx + dy * dy <= 1f) {
+                        pixels[y * gw + x] = argb
+                    }
+                }
+            }
+        }
+
+        // Paint a large bright orange pill inside the floating menu area (left side)
+        val ballOrange = (0xFF shl 24) or (245 shl 16) or (130 shl 8) or 22
+        paintDisc(gw * 0.10f, gh * 0.35f, 18f, 16f, ballOrange)
+
+        // Score-0 scene: BOTH rims are red-orange; left rim holds the real deep-in-net ball, right rim is EMPTY!
+        val redRim = (0xFF shl 24) or (235 shl 16) or (78 shl 8) or 46
+        val whiteNet = (0xFF shl 24) or (248 shl 16) or (248 shl 8) or 248
+
+        // Occupied source hoop at (0.30, 0.66) with deep net-covered orange ball
+        paintDisc(gw * 0.30f, gh * 0.67f, 12f, 12f, ballOrange)
+        for (y in (gh * 0.65f).toInt()..(gh * 0.70f).toInt()) {
+            val row = y * gw
+            for (dx in -10..10 step 3) {
+                val x = (gw * 0.30f).toInt() + dx
+                if (x in 0 until gw) pixels[row + x] = whiteNet
+            }
+        }
+        paintDisc(gw * 0.30f, gh * 0.66f, 24f, 6f, redRim)
+
+        // Completely EMPTY target hoop at (0.74, 0.44)
+        paintDisc(gw * 0.74f, gh * 0.44f, 24f, 6f, redRim)
+
+        val result = DunkShotShapeDetector.detectFromGrid(
+            pixels = pixels,
+            gw = gw,
+            gh = gh,
+            ignoreLeft = 0.02f,
+            ignoreTop = 0.28f,
+            ignoreRight = 0.19f,
+            ignoreBottom = 0.44f
+        )
+        assertNotNull(result)
+        assertTrue(result!!.gameDetected)
+        assertEquals(0.30f, result.ballX, 0.05f)
+        assertEquals(0.67f, result.ballY, 0.05f)
+        assertEquals(0.74f, result.hoopX, 0.04f)
+        assertEquals(0.44f, result.hoopY, 0.04f)
+    }
 }
