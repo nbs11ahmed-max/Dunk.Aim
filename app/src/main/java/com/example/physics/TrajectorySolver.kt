@@ -22,7 +22,8 @@ object TrajectorySolver {
         settings: OverlaySettings,
         recommendedArcHeight: Float = 0.85f,
         aspectRatio: Float = 9f / 16f,
-        sampleCount: Int = 36
+        sampleCount: Int = 36,
+        sessionPowerMultiplier: Float = 1.0f
     ): TrajectorySolution {
         val safeAspect = aspectRatio.coerceIn(0.35f, 2.5f)
         val clampedBallX = ball.x.coerceIn(0.03f, 0.97f)
@@ -30,7 +31,7 @@ object TrajectorySolver {
 
         // Offset slightly above the tilted hoop rim along its outward normal so the ball drops cleanly inside
         val tiltRad = (hoopAngleDeg.coerceIn(-40f, 40f) * PI / 180.0).toFloat()
-        val normalOffset = 0.018f
+        val normalOffset = 0.019f
         val entryX = (hoop.x + sin(tiltRad) * normalOffset).coerceIn(0.05f, 0.95f)
         val entryY = (hoop.y - cos(tiltRad) * normalOffset).coerceIn(0.05f, 0.94f)
 
@@ -47,16 +48,16 @@ object TrajectorySolver {
         // If the hoop mouth tilts away from the ball, give extra vertical clearance so we drop over the near rim
         val tiltsAwayFromBall = (dx > 0.02f && sin(tiltRad) > 0.06f) ||
             (dx < -0.02f && sin(tiltRad) < -0.06f)
-        val tiltBoost = if (tiltsAwayFromBall) 1.14f else 1.0f
+        val tiltBoost = if (tiltsAwayFromBall) 1.16f else 1.0f
 
-        // Direct swish-first arc clearance: steep enough to drop cleanly into the rim without skimming walls
-        val rawArcLift = (0.105f + dist * 0.31f) *
+        // Steep clean-swish arc clearance: maximizes rim entry window (60-75 deg) and clears backboards
+        val rawArcLift = (0.122f + dist * 0.34f) *
             recommendedArcHeight.coerceIn(0.45f, 1.45f) *
             settings.gravityScale.coerceIn(0.55f, 1.85f) *
             tiltBoost
 
         // Keep apex safely inside visible playfield (below top HUD bar at ~0.08f)
-        val minAllowedApexY = 0.09f
+        val minAllowedApexY = 0.085f
         val desiredApexY = min(by, hy) - rawArcLift
         val apexY = desiredApexY.coerceAtLeast(minAllowedApexY)
         val rise = (by - apexY).coerceAtLeast(0.03f)
@@ -109,11 +110,12 @@ object TrajectorySolver {
             y = pullIsoY.coerceIn(0.05f, 0.96f)
         )
 
-        // Calibrated finger-swipe vector in screen-normalized coordinates (opposite to launch velocity).
-        // Tuned specifically to Dunk Shot's drag-to-impulse curve (0.128x isotropic) so throws drop
-        // cleanly into the hoop instead of overshooting into side walls.
-        val swipeDistanceIso = (vMag * 0.128f * settings.throwPowerScale.coerceIn(0.55f, 1.60f))
-            .coerceIn(0.072f, 0.245f)
+        // Calibrated finger-swipe vector in screen-normalized coordinates (opposite to launch velocity):
+        // Includes 0.012f slingshot deadzone compensation so close/downward shots don't fall short,
+        // multiplied by calibrated 0.123f curve + user/adaptive power scales.
+        val combinedPowerScale = (settings.throwPowerScale * sessionPowerMultiplier).coerceIn(0.55f, 1.85f)
+        val swipeDistanceIso = (0.012f + vMag * 0.123f * combinedPowerScale)
+            .coerceIn(0.072f, 0.255f)
         val swipeDragNormX = -((vx0 / vMag) * swipeDistanceIso) / safeAspect
         val swipeDragNormY = -((vy0 / vMag) * swipeDistanceIso)
 

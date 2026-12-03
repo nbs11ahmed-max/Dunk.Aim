@@ -3,6 +3,8 @@ package com.example
 import com.example.ai.DunkShotShapeDetector
 import com.example.physics.NormalizedPoint
 import com.example.physics.OverlaySettings
+import com.example.physics.ShotFeedbackCalibrator
+import com.example.physics.ShotOutcome
 import com.example.physics.TrajectorySolver
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -45,6 +47,36 @@ class ExampleUnitTest {
         )
         assertTrue(stronger.swipeDragNormX < solution.swipeDragNormX)
         assertTrue(stronger.swipeDragNormY > solution.swipeDragNormY)
+    }
+
+    @Test
+    fun shotFeedbackCalibrator_tracksScoresAndAdjustsShortOrLongMisses() {
+        val calibrator = ShotFeedbackCalibrator()
+        val startBall = NormalizedPoint(0.26f, 0.68f)
+        val targetHoop = NormalizedPoint(0.76f, 0.44f)
+
+        // 1. Score shifts the settled ball position significantly
+        calibrator.onShotDispatched(startBall, targetHoop, nowMs = 1000L)
+        val scoredUpdate = calibrator.onNextBallSettled(NormalizedPoint(0.24f, 0.56f))
+        assertEquals(ShotOutcome.SCORED, scoredUpdate.outcome)
+        assertEquals(1, scoredUpdate.streak)
+        assertEquals(1.0f, calibrator.sessionPowerMultiplier, 0.001f)
+
+        // 2. Short miss: flight samples fall short of targetHoop.x, ball stays near startBall
+        calibrator.onShotDispatched(startBall, targetHoop, nowMs = 2000L)
+        calibrator.recordFlightSample(NormalizedPoint(0.62f, 0.48f))
+        val shortUpdate = calibrator.onNextBallSettled(NormalizedPoint(0.263f, 0.682f))
+        assertEquals(ShotOutcome.MISSED_SHORT, shortUpdate.outcome)
+        assertEquals(0, shortUpdate.streak)
+        assertTrue(calibrator.sessionPowerMultiplier > 1.05f)
+
+        // 3. Long miss: flight samples overshoot beyond targetHoop.x
+        val beforeLong = calibrator.sessionPowerMultiplier
+        calibrator.onShotDispatched(startBall, targetHoop, nowMs = 3000L)
+        calibrator.recordFlightSample(NormalizedPoint(0.86f, 0.42f))
+        val longUpdate = calibrator.onNextBallSettled(NormalizedPoint(0.258f, 0.679f))
+        assertEquals(ShotOutcome.MISSED_LONG, longUpdate.outcome)
+        assertTrue(calibrator.sessionPowerMultiplier < beforeLong)
     }
 
     @Test
@@ -190,5 +222,59 @@ class ExampleUnitTest {
         assertEquals(0.67f, result.ballY, 0.05f)
         assertEquals(0.74f, result.hoopX, 0.04f)
         assertEquals(0.44f, result.hoopY, 0.04f)
+    }
+
+    @Test
+    fun shapeDetector_darkThemeAndNearBackboardCenteringAndArcBoost() {
+        val gw = 260
+        val gh = 520
+        // Dark navy high-score theme background
+        val darkBg = (0xFF shl 24) or (30 shl 16) or (46 shl 8) or 70
+        val pixels = IntArray(gw * gh) { darkBg }
+
+        fun paintDisc(cx: Float, cy: Float, rx: Float, ry: Float, argb: Int) {
+            for (y in 0 until gh) {
+                for (x in 0 until gw) {
+                    val dx = (x - cx) / rx
+                    val dy = (y - cy) / ry
+                    if (dx * dx + dy * dy <= 1f) {
+                        pixels[y * gw + x] = argb
+                    }
+                }
+            }
+        }
+
+        // Source gray rim + orange basketball at (0.28, 0.66)
+        val grayRim = (0xFF shl 24) or (155 shl 16) or (155 shl 8) or 155
+        val ballOrange = (0xFF shl 24) or (245 shl 16) or (130 shl 8) or 22
+        paintDisc(gw * 0.28f, gh * 0.66f, 22f, 7f, grayRim)
+        paintDisc(gw * 0.28f, gh * 0.65f, 13f, 13f, ballOrange)
+
+        // Target red-orange rim at (0.72, 0.45) WITH a tall vertical red backboard on its LEFT (ball) side
+        val redRim = (0xFF shl 24) or (235 shl 16) or (78 shl 8) or 46
+        val rimCx = (gw * 0.72f).toInt()
+        val rimCy = (gh * 0.45f).toInt()
+        paintDisc(rimCx.toFloat(), rimCy.toFloat(), 24f, 6f, redRim)
+        // Paint vertical backboard just left of the rim oval (connected component)
+        val boardXStart = rimCx - 24
+        val boardXEnd = rimCx - 19
+        for (y in (rimCy - 38)..(rimCy + 10)) {
+            if (y in 0 until gh) {
+                for (x in boardXStart..boardXEnd) {
+                    if (x in 0 until gw) {
+                        pixels[y * gw + x] = redRim
+                    }
+                }
+            }
+        }
+
+        val result = DunkShotShapeDetector.detectFromGrid(pixels, gw, gh)
+        assertNotNull(result)
+        assertTrue(result!!.gameDetected)
+        assertEquals(0.28f, result.ballX, 0.05f)
+        assertEquals(0.72f, result.hoopX, 0.04f)
+        assertEquals(0.45f, result.hoopY, 0.04f)
+        // Must detect the near-side backboard and lift the recommended arc above 1.15f to clear it
+        assertTrue(result.recommendedArcHeight >= 1.15f)
     }
 }

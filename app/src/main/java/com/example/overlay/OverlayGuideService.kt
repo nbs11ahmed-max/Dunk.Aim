@@ -26,7 +26,10 @@ import com.example.data.OverlayRuntimeState
 import com.example.data.OverlaySettingsRepository
 import com.example.physics.AimDetectionResult
 import com.example.physics.DetectionEngineMode
+import com.example.physics.NormalizedPoint
 import com.example.physics.OverlaySettings
+import com.example.physics.ShotFeedbackCalibrator
+import com.example.physics.ShotOutcome
 import com.example.physics.TrajectoryColorOption
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -111,8 +114,10 @@ class OverlayGuideService : Service() {
     private var activeScanJob: Job? = null
     private var lastCloudFallbackAtMs = 0L
     private var postThrowWaitUntilMs = 0L
+    private var throwDispatchedAtMs = 0L
     private var throwAfterNextScan = false
 
+    private val calibrator = ShotFeedbackCalibrator()
     private val recentAutoSamples = mutableListOf<AimDetectionResult>()
     private val recentSampleTimesMs = mutableListOf<Long>()
 
@@ -231,13 +236,18 @@ class OverlayGuideService : Service() {
             while (currentSettings.autoScanEnabled) {
                 val isBeastContinuous = currentSettings.autoThrowEnabled && currentSettings.autoScanEnabled
                 val loopDelayMs = if (isBeastContinuous) {
-                    170L
+                    150L
                 } else {
                     currentSettings.autoScanIntervalMs
                 }
                 delay(loopDelayMs)
 
-                if (System.currentTimeMillis() < postThrowWaitUntilMs) {
+                val now = System.currentTimeMillis()
+                if (now < postThrowWaitUntilMs) {
+                    // Sample mid-flight ball position cleanly (~250..850ms after throw) for adaptive power tuning
+                    if (isBeastContinuous && (now - throwDispatchedAtMs) in 250L..850L) {
+                        sampleMidFlightBall()
+                    }
                     continue
                 }
 
@@ -257,6 +267,30 @@ class OverlayGuideService : Service() {
                     }
                     performSingleScan(isAutoMode = true, allowAiFallback = allowAi)
                 }
+            }
+        }
+    }
+
+    private suspend fun sampleMidFlightBall() {
+        val controller = captureController ?: return
+        val bitmap = controller.captureLatestBitmap() ?: return
+        try {
+            val ignoreBounds = getControlViewIgnoreBounds()
+            val pos = withContext(Dispatchers.Default) {
+                DunkShotShapeDetector.detectFlightBall(
+                    bitmap = bitmap,
+                    ignoreLeft = ignoreBounds[0],
+                    ignoreTop = ignoreBounds[1],
+                    ignoreRight = ignoreBounds[2],
+                    ignoreBottom = ignoreBounds[3]
+                )
+            }
+            if (pos != null) {
+                calibrator.recordFlightSample(pos)
+            }
+        } finally {
+            if (!bitmap.isRecycled) {
+                bitmap.recycle()
             }
         }
     }
@@ -346,6 +380,9 @@ class OverlayGuideService : Service() {
         recentAutoSamples.clear()
         recentSampleTimesMs.clear()
         postThrowWaitUntilMs = 0L
+        if (!turningOn) {
+            calibrator.resetSession()
+        }
         OverlayRuntimeState.resetAutoCycleState()
         serviceScope.launch {
             settingsRepository.updateAutoThrowEnabled(turningOn)
@@ -385,11 +422,20 @@ class OverlayGuideService : Service() {
             return
         }
 
-        AutoThrowAccessibilityService.performCalculatedThrow(this, currentSettings) { ok ->
+        val ballAtThrow = snap.ballPoint
+        val hoopAtThrow = snap.hoopPoint
+        AutoThrowAccessibilityService.performCalculatedThrow(
+            context = this,
+            settings = currentSettings,
+            sessionPowerMultiplier = calibrator.sessionPowerMultiplier
+        ) { ok ->
             if (!ok) {
                 OverlayRuntimeState.setError("تعذر تنفيذ حركة السحب")
             } else {
-                postThrowWaitUntilMs = System.currentTimeMillis() + 920L
+                val tNow = System.currentTimeMillis()
+                throwDispatchedAtMs = tNow
+                postThrowWaitUntilMs = tNow + 920L
+                calibrator.onShotDispatched(ballAtThrow, hoopAtThrow, tNow)
             }
         }
     }
@@ -521,8 +567,19 @@ class OverlayGuideService : Service() {
                     OverlayRuntimeState.applyDetection(detection, elapsed, incrementAutoPass = false)
                     if (shouldThrowNow && detection.gameDetected && AutoThrowAccessibilityService.isAvailable()) {
                         delay(80)
-                        AutoThrowAccessibilityService.performCalculatedThrow(this@OverlayGuideService, currentSettings) { ok ->
-                            if (ok) postThrowWaitUntilMs = System.currentTimeMillis() + 920L
+                        val ballAtThrow = NormalizedPoint(detection.ballX, detection.ballY)
+                        val hoopAtThrow = NormalizedPoint(detection.hoopX, detection.hoopY)
+                        AutoThrowAccessibilityService.performCalculatedThrow(
+                            context = this@OverlayGuideService,
+                            settings = currentSettings,
+                            sessionPowerMultiplier = calibrator.sessionPowerMultiplier
+                        ) { ok ->
+                            if (ok) {
+                                val tNow = System.currentTimeMillis()
+                                throwDispatchedAtMs = tNow
+                                postThrowWaitUntilMs = tNow + 920L
+                                calibrator.onShotDispatched(ballAtThrow, hoopAtThrow, tNow)
+                            }
                         }
                     }
                     return@launch
@@ -561,8 +618,8 @@ class OverlayGuideService : Service() {
                 (detection.ballX - prev.ballX).toDouble(),
                 (detection.ballY - prev.ballY).toDouble()
             ).toFloat()
-            // If ball is still flying or bouncing to a new hoop, restart stability window cleanly
-            if (ballMoved > 0.017f) {
+            // Wait until ball settles 100% motionless and camera pan has completely finished
+            if (ballMoved > 0.011f) {
                 recentAutoSamples.clear()
                 recentSampleTimesMs.clear()
             }
@@ -575,23 +632,48 @@ class OverlayGuideService : Service() {
             recentSampleTimesMs.removeAt(0)
         }
 
-        // Stabilize stationary ball + apply gentle lead if the target hoop is oscillating
-        val stabilized = stabilizeSamples(recentAutoSamples, recentSampleTimesMs)
+        val stabilizedRaw = stabilizeSamples(recentAutoSamples, recentSampleTimesMs)
+        val isBallSettled = recentAutoSamples.size >= 2
+
+        val stabilized = if (isBallSettled) {
+            val outcomeUpdate = calibrator.onNextBallSettled(
+                NormalizedPoint(stabilizedRaw.ballX, stabilizedRaw.ballY)
+            )
+            val statusNote = when (outcomeUpdate.outcome) {
+                ShotOutcome.MISSED_SHORT -> "تصحيح تلقائي (+قوة ${String.format("%.2f", outcomeUpdate.newPowerMultiplier)}x)"
+                ShotOutcome.MISSED_LONG -> "تصحيح تلقائي (-قوة ${String.format("%.2f", outcomeUpdate.newPowerMultiplier)}x)"
+                ShotOutcome.SCORED -> if (outcomeUpdate.streak >= 2) "سلسلة ناجحة: ${outcomeUpdate.streak} ⚡" else stabilizedRaw.shotNote
+                else -> stabilizedRaw.shotNote
+            }
+            stabilizedRaw.copy(shotNote = statusNote)
+        } else {
+            stabilizedRaw
+        }
+
         OverlayRuntimeState.applyDetection(stabilized, elapsedMs, incrementAutoPass = true)
 
         val isBeastContinuous = currentSettings.autoThrowEnabled && currentSettings.autoScanEnabled
         val maxPasses = currentSettings.autoScanMaxCount
         val completedPasses = OverlayRuntimeState.state.value.currentAutoRunPasses
-        val isBallSettled = recentAutoSamples.size >= 2
 
         if (isBeastContinuous && AutoThrowAccessibilityService.isAvailable()) {
-            // Beast Continuous Auto-Throw: waits strictly until ball is settled in hoop, then throws cleanly!
             val requiredSamples = if (maxPasses in 1..2) maxPasses.coerceAtLeast(2) else 2
             if (recentAutoSamples.size >= requiredSamples && isBallSettled) {
                 OverlayRuntimeState.markAutoLocked(recentAutoSamples.size)
-                delay(110)
-                AutoThrowAccessibilityService.performCalculatedThrow(this, currentSettings) {
-                    postThrowWaitUntilMs = System.currentTimeMillis() + 920L
+                delay(90)
+                val ballAtThrow = NormalizedPoint(stabilized.ballX, stabilized.ballY)
+                val hoopAtThrow = NormalizedPoint(stabilized.hoopX, stabilized.hoopY)
+                AutoThrowAccessibilityService.performCalculatedThrow(
+                    context = this,
+                    settings = currentSettings,
+                    sessionPowerMultiplier = calibrator.sessionPowerMultiplier
+                ) { ok ->
+                    if (ok) {
+                        val tNow = System.currentTimeMillis()
+                        throwDispatchedAtMs = tNow
+                        postThrowWaitUntilMs = tNow + 940L
+                        calibrator.onShotDispatched(ballAtThrow, hoopAtThrow, tNow)
+                    }
                     recentAutoSamples.clear()
                     recentSampleTimesMs.clear()
                     OverlayRuntimeState.resetAutoCycleState()
@@ -600,18 +682,35 @@ class OverlayGuideService : Service() {
         } else if (maxPasses > 0 && completedPasses >= maxPasses) {
             OverlayRuntimeState.markAutoLocked(completedPasses)
             if (currentSettings.autoThrowEnabled && AutoThrowAccessibilityService.isAvailable() && isBallSettled) {
-                delay(120)
-                AutoThrowAccessibilityService.performCalculatedThrow(this, currentSettings) {
-                    postThrowWaitUntilMs = System.currentTimeMillis() + 950L
+                delay(100)
+                val ballAtThrow = NormalizedPoint(stabilized.ballX, stabilized.ballY)
+                val hoopAtThrow = NormalizedPoint(stabilized.hoopX, stabilized.hoopY)
+                AutoThrowAccessibilityService.performCalculatedThrow(
+                    context = this,
+                    settings = currentSettings,
+                    sessionPowerMultiplier = calibrator.sessionPowerMultiplier
+                ) { ok ->
+                    if (ok) {
+                        val tNow = System.currentTimeMillis()
+                        throwDispatchedAtMs = tNow
+                        postThrowWaitUntilMs = tNow + 950L
+                        calibrator.onShotDispatched(ballAtThrow, hoopAtThrow, tNow)
+                    }
                     recentAutoSamples.clear()
                     recentSampleTimesMs.clear()
                     OverlayRuntimeState.resetAutoCycleState()
                 }
             } else if (!currentSettings.autoThrowEnabled) {
-                // Lock cleanly and stop auto-scan so the line stays rock-solid without jitter
                 settingsRepository.updateAutoScanEnabled(false)
             }
         }
+    }
+
+    private fun bounceClamp(value: Float, minVal: Float, maxVal: Float): Float {
+        var v = value
+        if (v < minVal) v = minVal + (minVal - v)
+        if (v > maxVal) v = maxVal - (v - maxVal)
+        return v.coerceIn(minVal, maxVal)
     }
 
     private fun stabilizeSamples(
@@ -628,17 +727,22 @@ class OverlayGuideService : Service() {
         var targetHoopX = samples.sumOf { it.hoopX.toDouble() }.toFloat() / n
         var targetHoopY = samples.sumOf { it.hoopY.toDouble() }.toFloat() / n
 
-        // Detect genuine moving/oscillating hoops across the last two settled frames and add gentle lead
+        // Detect oscillating/moving hoops and predict exact position at ball-arrival time (~0.75..1.05s ahead)
         if (timestampsMs.size >= 2) {
             val dtSec = ((timestampsMs.last() - timestampsMs[timestampsMs.size - 2]) / 1000f)
                 .coerceIn(0.08f, 0.8f)
             val dx = latest.hoopX - prev.hoopX
             val dy = latest.hoopY - prev.hoopY
             val hoopShift = kotlin.math.hypot(dx.toDouble(), dy.toDouble()).toFloat()
-            if (hoopShift in 0.011f..0.075f) {
-                val leadSec = 0.22f
-                targetHoopX = (latest.hoopX + (dx / dtSec) * leadSec).coerceIn(0.11f, 0.89f)
-                targetHoopY = (latest.hoopY + (dy / dtSec) * leadSec).coerceIn(0.12f, 0.86f)
+            if (hoopShift in 0.010f..0.085f) {
+                val shotDist = kotlin.math.hypot(
+                    (latest.hoopX - avgBallX).toDouble(),
+                    (latest.hoopY - avgBallY).toDouble()
+                ).toFloat()
+                // Delay + 3-stage gesture (~0.45s) + mid-flight arrival (~0.45..0.68s)
+                val leadSec = (0.74f + shotDist * 0.45f).coerceIn(0.75f, 1.08f)
+                targetHoopX = bounceClamp(latest.hoopX + (dx / dtSec) * leadSec, 0.13f, 0.87f)
+                targetHoopY = bounceClamp(latest.hoopY + (dy / dtSec) * leadSec, 0.14f, 0.82f)
             }
         }
 
@@ -725,6 +829,7 @@ class OverlayGuideService : Service() {
         autoScanJob?.cancel()
         activeScanJob?.cancel()
         serviceScope.cancel()
+        calibrator.resetSession()
         captureController?.release()
         captureController = null
 

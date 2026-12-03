@@ -2,6 +2,7 @@ package com.example.ai
 
 import android.graphics.Bitmap
 import com.example.physics.AimDetectionResult
+import com.example.physics.NormalizedPoint
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -40,7 +41,8 @@ object DunkShotShapeDetector {
         val normX: Float,
         val normY: Float,
         val angleDeg: Float,
-        val score: Float
+        val score: Float,
+        val backboardSide: Int = 0 // -1 = left backboard, +1 = right backboard, 0 = open
     )
 
     fun detect(
@@ -79,11 +81,104 @@ object DunkShotShapeDetector {
         )
     }
 
+    fun detectFlightBall(
+        bitmap: Bitmap,
+        ignoreLeft: Float = -1f,
+        ignoreTop: Float = -1f,
+        ignoreRight: Float = -1f,
+        ignoreBottom: Float = -1f
+    ): NormalizedPoint? {
+        if (bitmap.width < 120 || bitmap.height < 180) return null
+        val targetW = 160
+        val step = max(1, bitmap.width / targetW)
+        val gw = bitmap.width / step
+        val gh = bitmap.height / step
+        if (gw < 60 || gh < 90) return null
+
+        val yStart = (gh * 0.08f).toInt()
+        val yEnd = (gh * 0.90f).toInt()
+        val xStart = (gw * 0.03f).toInt()
+        val xEnd = (gw * 0.97f).toInt()
+
+        val hasIgnore = ignoreRight > ignoreLeft && ignoreBottom > ignoreTop
+        val igX0 = if (hasIgnore) ((ignoreLeft - 0.015f) * gw).toInt() else -1
+        val igX1 = if (hasIgnore) ((ignoreRight + 0.015f) * gw).toInt() else -1
+        val igY0 = if (hasIgnore) ((ignoreTop - 0.01f) * gh).toInt() else -1
+        val igY1 = if (hasIgnore) ((ignoreBottom + 0.01f) * gh).toInt() else -1
+
+        val mask = BooleanArray(gw * gh)
+        val rowPixels = IntArray(bitmap.width)
+        for (gy in yStart until yEnd) {
+            bitmap.getPixels(rowPixels, 0, bitmap.width, 0, gy * step, bitmap.width, 1)
+            val rowOffset = gy * gw
+            val inIgnoreY = hasIgnore && gy in igY0..igY1
+            for (gx in xStart until xEnd) {
+                if (inIgnoreY && gx in igX0..igX1) continue
+                val c = rowPixels[gx * step]
+                val r = (c ushr 16) and 0xFF
+                val g = (c ushr 8) and 0xFF
+                val b = c and 0xFF
+                val grRatio = if (r > 0) g.toFloat() / r.toFloat() else 1f
+                if (r >= 178 && g in 74..198 && b <= 90 && (r - b) >= 100 && grRatio in 0.42f..0.82f) {
+                    mask[rowOffset + gx] = true
+                }
+            }
+        }
+
+        val bridged = dilateMask(mask, gw, gh, yStart, yEnd, xStart, xEnd, radius = 1)
+        val comps = extractComponents(bridged, gw, gh, yStart, yEnd, xStart, xEnd, minCount = max(12, (gw * gh) / 2800))
+        val best = comps.firstOrNull { comp ->
+            val aspect = comp.width.toFloat() / comp.height.toFloat().coerceAtLeast(1f)
+            aspect in 0.45f..1.85f && (comp.width.toFloat() / gw) in 0.03f..0.24f
+        } ?: return null
+
+        return NormalizedPoint(
+            x = (best.boxCenterX / gw.toFloat()).coerceIn(0.03f, 0.97f),
+            y = (best.boxCenterY / gh.toFloat()).coerceIn(0.05f, 0.95f)
+        )
+    }
+
     private data class RimOccupancy(
         val orangeInsideCount: Int,
         val orangeCenterX: Float,
         val orangeCenterY: Float
     )
+
+    private fun estimateBackgroundRgb(
+        pixels: IntArray,
+        gw: Int,
+        gh: Int,
+        yStart: Int,
+        yEnd: Int,
+        xStart: Int,
+        xEnd: Int
+    ): IntArray {
+        val rs = ArrayList<Int>(420)
+        val gs = ArrayList<Int>(420)
+        val bs = ArrayList<Int>(420)
+        val yStep = max(6, (yEnd - yStart) / 18)
+        val xStep = max(6, (xEnd - xStart) / 14)
+
+        var y = yStart
+        while (y < yEnd) {
+            val row = y * gw
+            var x = xStart
+            while (x < xEnd) {
+                val c = pixels[row + x]
+                rs.add((c ushr 16) and 0xFF)
+                gs.add((c ushr 8) and 0xFF)
+                bs.add(c and 0xFF)
+                x += xStep
+            }
+            y += yStep
+        }
+        if (rs.isEmpty()) return intArrayOf(236, 236, 236)
+        rs.sort()
+        gs.sort()
+        bs.sort()
+        val mid = rs.size / 2
+        return intArrayOf(rs[mid], gs[mid], bs[mid])
+    }
 
     fun detectFromGrid(
         pixels: IntArray,
@@ -108,6 +203,11 @@ object DunkShotShapeDetector {
         val igY0 = if (hasIgnoreRect) ((ignoreTop - 0.01f) * gh).toInt() else -1
         val igY1 = if (hasIgnoreRect) ((ignoreBottom + 0.01f) * gh).toInt() else -1
 
+        val bgRgb = estimateBackgroundRgb(pixels, gw, gh, yStart, yEnd, xStart, xEnd)
+        val bgR = bgRgb[0]
+        val bgG = bgRgb[1]
+        val bgB = bgRgb[2]
+
         var bgCount = 0
         var totalSampled = 0
 
@@ -128,9 +228,10 @@ object DunkShotShapeDetector {
                 val b = c and 0xFF
                 val maxC = max(r, max(g, b))
                 val minC = min(r, min(g, b))
+                val bgDiff = abs(r - bgR) + abs(g - bgG) + abs(b - bgB)
 
                 totalSampled++
-                if ((maxC - minC) <= 24 && (minC >= 192 || maxC <= 55)) {
+                if (bgDiff <= 56) {
                     bgCount++
                 }
 
@@ -146,14 +247,14 @@ object DunkShotShapeDetector {
                     rawBallMask[idx] = true
                 }
 
-                // Gray source hoop rim (#6E6E6E..#C2C2C2)
-                if ((maxC - minC) <= 26 && r in 105..198) {
+                // Gray source hoop rim contrasting cleanly against the current theme background
+                if ((maxC - minC) <= 26 && r in 95..205 && bgDiff >= 30) {
                     grayMask[idx] = true
                 }
             }
         }
 
-        if (totalSampled == 0 || bgCount.toFloat() / totalSampled.toFloat() < 0.48f) {
+        if (totalSampled == 0 || bgCount.toFloat() / totalSampled.toFloat() < 0.44f) {
             return null
         }
 
@@ -208,11 +309,11 @@ object DunkShotShapeDetector {
             .maxByOrNull { it.second }
 
         val (ballNormX, ballNormY, usedGrayFallback) = when {
-            // Deep-in-net confirmation inside gray source hoop
+            // Deep-in-net confirmation inside gray source hoop (weight actual orange pocket 85%)
             grayWithBall != null && grayWithBall.second.orangeInsideCount >= 5 -> {
                 val (rim, occ) = grayWithBall
-                val bx = (occ.orangeCenterX * 0.65f + rim.normX * 0.35f).coerceIn(0.04f, 0.96f)
-                val by = (occ.orangeCenterY * 0.65f + (rim.normY - 0.005f) * 0.35f).coerceIn(0.08f, 0.92f)
+                val bx = (occ.orangeCenterX * 0.85f + rim.normX * 0.15f).coerceIn(0.04f, 0.96f)
+                val by = (occ.orangeCenterY * 0.85f + (rim.normY + 0.008f) * 0.15f).coerceIn(0.08f, 0.92f)
                 Triple(bx, by, false)
             }
             // Clear orange basketball with rim proximity (or fallback when only ball blob passes)
@@ -224,10 +325,10 @@ object DunkShotShapeDetector {
                     false
                 )
             }
-            // Custom ball skin or heavily occluded ball sitting inside gray source rim
+            // Custom ball skin or heavily occluded ball sitting inside gray source rim pocket
             grayRims.isNotEmpty() -> {
                 val bestGray = grayRims.maxByOrNull { it.score }!!
-                Triple(bestGray.normX, (bestGray.normY - 0.008f).coerceIn(0.08f, 0.92f), true)
+                Triple(bestGray.normX, (bestGray.normY + 0.006f).coerceIn(0.08f, 0.92f), true)
             }
             else -> return null
         }
@@ -245,7 +346,17 @@ object DunkShotShapeDetector {
         val targetRim = (if (emptyTargetRims.isNotEmpty()) emptyTargetRims else candidateRims)
             .maxByOrNull { it.score } ?: return null
 
+        // If a vertical backboard sits on the near side of the target hoop, raise arc clearance
+        val nearSideBackboard = (targetRim.backboardSide == -1 && ballNormX < targetRim.normX) ||
+            (targetRim.backboardSide == 1 && ballNormX > targetRim.normX)
+        val recommendedArc = when {
+            nearSideBackboard -> 1.22f
+            abs(targetRim.angleDeg) >= 12f -> 0.98f
+            else -> 0.88f
+        }
+
         val note = when {
+            nearSideBackboard -> "سلة بلوحة حاجزة — تم رفع القوس لتجاوزها"
             usedGrayFallback -> "وضع الأوفلاين ⚡ — رصد السلة الفارغة بدقة"
             abs(targetRim.angleDeg) >= 12f -> "سلة فارغة مائلة — تم قفل القوس بدقة"
             targetRim.normY < ballNormY - 0.25f -> "سلة فارغة مرتفعة — جاهز للرمي"
@@ -259,8 +370,8 @@ object DunkShotShapeDetector {
             hoopX = targetRim.normX,
             hoopY = targetRim.normY,
             hoopAngleDeg = targetRim.angleDeg,
-            recommendedArcHeight = if (abs(targetRim.angleDeg) > 10f) 0.96f else 0.85f,
-            confidence = if (usedGrayFallback) 0.90f else 0.96f,
+            recommendedArcHeight = recommendedArc,
+            confidence = if (usedGrayFallback) 0.91f else 0.96f,
             shotNote = note
         )
     }
@@ -392,9 +503,36 @@ object DunkShotShapeDetector {
 
         if (rimCount < 14 || rimMaxX <= rimMinX) return null
 
-        // Exact geometric bounding center of the oval rim opening
-        val cx = ((rimMinX + rimMaxX) / 2f) / gw.toFloat()
+        // Exact center using widest oval rim rows so vertical backboard bars never skew cx
+        var midSumX = 0f
+        var midCount = 0
+        val wideThreshold = (maxRowWidth * 0.68f).toInt().coerceAtLeast(rimThreshold)
+        for (ry in 0 until comp.height) {
+            val span = if (rowMaxX[ry] >= rowMinX[ry]) rowMaxX[ry] - rowMinX[ry] + 1 else 0
+            if (span >= wideThreshold) {
+                midSumX += (rowMinX[ry] + rowMaxX[ry]) * 0.5f
+                midCount++
+            }
+        }
+        val cx = (if (midCount > 0) (midSumX / midCount) else ((rimMinX + rimMaxX) / 2f)) / gw.toFloat()
         val cy = ((rimMinY + rimMaxY) / 2f) / gh.toFloat()
+
+        // Detect vertical backboard attached on left (-1) or right (+1) of the rim
+        var backboardSide = 0
+        if (comp.height > maxRowWidth * 0.42f) {
+            val rimMidX = (rimMinX + rimMaxX) * 0.5f
+            var leftTallPx = 0
+            var rightTallPx = 0
+            for (p in comp.pixels) {
+                val px = p % gw
+                val py = p / gw
+                if (py < rimMinY - 2 || py > rimMaxY + 2) {
+                    if (px < rimMidX) leftTallPx++ else rightTallPx++
+                }
+            }
+            if (leftTallPx >= 6 && leftTallPx > rightTallPx * 1.5f) backboardSide = -1
+            else if (rightTallPx >= 6 && rightTallPx > leftTallPx * 1.5f) backboardSide = 1
+        }
 
         val angleDeg = if (leftCount >= 3 && rightCount >= 3 && abs(rightCut - leftCut) > 4f) {
             val dy = (rightSumY.toFloat() / rightCount) - (leftSumY.toFloat() / leftCount)
@@ -410,7 +548,8 @@ object DunkShotShapeDetector {
             normX = cx.coerceIn(0.05f, 0.95f),
             normY = cy.coerceIn(0.10f, 0.88f),
             angleDeg = angleDeg,
-            score = widthScore + (rimCount.coerceAtMost(180) / 180f) * 0.5f
+            score = widthScore + (rimCount.coerceAtMost(180) / 180f) * 0.5f,
+            backboardSide = backboardSide
         )
     }
 

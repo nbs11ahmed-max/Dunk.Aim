@@ -31,6 +31,7 @@ class AutoThrowAccessibilityService : AccessibilityService() {
         fun performCalculatedThrow(
             context: Context,
             settings: OverlaySettings,
+            sessionPowerMultiplier: Float = 1.0f,
             onCompleted: (Boolean) -> Unit
         ): Boolean {
             val service = instance ?: return false
@@ -39,7 +40,7 @@ class AutoThrowAccessibilityService : AccessibilityService() {
                 OverlayRuntimeState.setError("حدد السلة أولاً قبل الرمي التلقائي")
                 return false
             }
-            return service.dispatchThrowGesture(settings, onCompleted)
+            return service.dispatchThrowGesture(settings, sessionPowerMultiplier, onCompleted)
         }
     }
 
@@ -87,6 +88,7 @@ class AutoThrowAccessibilityService : AccessibilityService() {
 
     private fun dispatchThrowGesture(
         settings: OverlaySettings,
+        sessionPowerMultiplier: Float,
         onCompleted: (Boolean) -> Unit
     ): Boolean {
         val snapshot = OverlayRuntimeState.state.value
@@ -99,7 +101,8 @@ class AutoThrowAccessibilityService : AccessibilityService() {
             settings = settings,
             recommendedArcHeight = snapshot.recommendedArcHeight,
             aspectRatio = screenW / screenH,
-            sampleCount = 24
+            sampleCount = 24,
+            sessionPowerMultiplier = sessionPowerMultiplier
         )
 
         val rawDx = solution.swipeDragNormX * screenW
