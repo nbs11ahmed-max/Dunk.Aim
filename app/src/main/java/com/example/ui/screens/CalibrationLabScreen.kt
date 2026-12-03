@@ -262,7 +262,7 @@ fun CalibrationLabScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        listOf(1500L to "1.5 ث", 2200L to "2.2 ث", 3500L to "3.5 ث").forEach { (ms, label) ->
+                        listOf(450L to "سريع 0.45ث", 650L to "متوازن 0.65ث", 1500L to "هادئ 1.5ث").forEach { (ms, label) ->
                             FilterChip(
                                 selected = settings.autoScanIntervalMs == ms,
                                 onClick = { onIntervalChange(ms) },

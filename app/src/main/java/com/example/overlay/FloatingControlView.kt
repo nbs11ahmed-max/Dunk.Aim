@@ -144,10 +144,21 @@ class FloatingControlView(
         if (snapshot.isScanning) {
             scanButton.isEnabled = false
             scanButton.alpha = 0.5f
+            scanButton.text = "جاري"
             scanProgress.visibility = View.VISIBLE
+        } else if (!snapshot.hasMediaProjection) {
+            scanButton.isEnabled = true
+            scanButton.alpha = 1f
+            scanButton.text = "ربط"
+            scanButton.background = pillDrawable(0xFFFFB020.toInt())
+            scanButton.setTextColor(0xFF1A0900.toInt())
+            scanProgress.visibility = View.GONE
         } else {
             scanButton.isEnabled = true
             scanButton.alpha = 1f
+            scanButton.text = "مسح"
+            scanButton.background = pillDrawable(0xFFFF6B1A.toInt())
+            scanButton.setTextColor(0xFF1A0900.toInt())
             scanProgress.visibility = View.GONE
         }
 

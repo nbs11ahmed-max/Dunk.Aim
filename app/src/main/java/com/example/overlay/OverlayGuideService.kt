@@ -20,10 +20,12 @@ import android.view.WindowManager
 import androidx.core.app.NotificationCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.ai.DunkShotShapeDetector
 import com.example.ai.VisionAimAnalyzer
 import com.example.data.OverlayRuntimeState
 import com.example.data.OverlaySettingsRepository
 import com.example.physics.OverlaySettings
+import com.example.physics.TrajectoryColorOption
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -42,16 +44,37 @@ class OverlayGuideService : Service() {
 
     companion object {
         const val ACTION_START = "com.example.overlay.START"
+        const val ACTION_ATTACH_PROJECTION = "com.example.overlay.ATTACH_PROJECTION"
         const val ACTION_STOP = "com.example.overlay.STOP"
         const val ACTION_TRIGGER_SCAN = "com.example.overlay.TRIGGER_SCAN"
         const val EXTRA_RESULT_CODE = "extra_result_code"
         const val EXTRA_DATA = "extra_data"
+        const val EXTRA_SCAN_IMMEDIATELY = "extra_scan_immediately"
 
         fun startWithProjection(context: Context, resultCode: Int, data: Intent) {
             val intent = Intent(context, OverlayGuideService::class.java).apply {
                 action = ACTION_START
                 putExtra(EXTRA_RESULT_CODE, resultCode)
                 putExtra(EXTRA_DATA, data)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent)
+            } else {
+                context.startService(intent)
+            }
+        }
+
+        fun attachProjection(
+            context: Context,
+            resultCode: Int,
+            data: Intent,
+            triggerScanImmediately: Boolean = false
+        ) {
+            val intent = Intent(context, OverlayGuideService::class.java).apply {
+                action = ACTION_ATTACH_PROJECTION
+                putExtra(EXTRA_RESULT_CODE, resultCode)
+                putExtra(EXTRA_DATA, data)
+                putExtra(EXTRA_SCAN_IMMEDIATELY, triggerScanImmediately)
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)
@@ -102,7 +125,7 @@ class OverlayGuideService : Service() {
                 performSingleScan()
                 return START_STICKY
             }
-            ACTION_START -> {
+            ACTION_START, ACTION_ATTACH_PROJECTION -> {
                 if (!Settings.canDrawOverlays(this)) {
                     OverlayRuntimeState.setError("يرجى منح صلاحية الظهور فوق التطبيقات أولاً.")
                     stopSelf()
@@ -136,7 +159,9 @@ class OverlayGuideService : Service() {
                     captureController?.release()
                     val controller = ScreenCaptureController(this) {
                         OverlayRuntimeState.setProjectionActive(false)
-                        OverlayRuntimeState.setError("تم إيقاف التقاط الشاشة من النظام")
+                        OverlayRuntimeState.setError(
+                            "توقف الالتقاط — اضغط (ربط) من الشريط واختر الشاشة بالكامل"
+                        )
                     }
                     projectionStarted = controller.start(resultCode, dataIntent)
                     if (projectionStarted) {
@@ -148,6 +173,13 @@ class OverlayGuideService : Service() {
                     running = true,
                     hasProjection = projectionStarted
                 )
+
+                if (projectionStarted && intent.getBooleanExtra(EXTRA_SCAN_IMMEDIATELY, false)) {
+                    serviceScope.launch {
+                        delay(350)
+                        performSingleScan()
+                    }
+                }
             }
         }
         return START_STICKY
@@ -176,6 +208,8 @@ class OverlayGuideService : Service() {
         }
     }
 
+    private var lastCloudFallbackAtMs = 0L
+
     private fun syncAutoScanLoop() {
         autoScanJob?.cancel()
         if (!currentSettings.autoScanEnabled) return
@@ -187,7 +221,8 @@ class OverlayGuideService : Service() {
                     !OverlayRuntimeState.state.value.isManualEditMode &&
                     OverlayRuntimeState.state.value.hasMediaProjection
                 ) {
-                    performSingleScan()
+                    val allowAiFallback = (System.currentTimeMillis() - lastCloudFallbackAtMs) >= 2400L
+                    performSingleScan(isAutoMode = true, allowAiFallback = allowAiFallback)
                 }
             }
         }
@@ -221,7 +256,13 @@ class OverlayGuideService : Service() {
         if (controlView == null) {
             val cView = FloatingControlView(
                 context = this,
-                onScanClick = { performSingleScan() },
+                onScanClick = {
+                    if (!OverlayRuntimeState.state.value.hasMediaProjection) {
+                        launchInGameProjectionPrompt()
+                    } else {
+                        performSingleScan()
+                    }
+                },
                 onToggleAutoClick = {
                     serviceScope.launch {
                         settingsRepository.updateAutoScanEnabled(!currentSettings.autoScanEnabled)
@@ -259,6 +300,18 @@ class OverlayGuideService : Service() {
         }
     }
 
+    private fun launchInGameProjectionPrompt() {
+        try {
+            val promptIntent = Intent(this, ProjectionPromptActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+            }
+            startActivity(promptIntent)
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to launch ProjectionPromptActivity", e)
+            OverlayRuntimeState.setError("تعذر فتح نافذة إذن الشاشة — افتح DunkGuide وأعد التشغيل")
+        }
+    }
+
     private fun updateTrajectoryTouchability(editable: Boolean) {
         val view = trajectoryView ?: return
         val params = trajectoryLayoutParams ?: return
@@ -277,33 +330,66 @@ class OverlayGuideService : Service() {
         }
     }
 
-    private fun performSingleScan() {
+    private fun performSingleScan(
+        isAutoMode: Boolean = false,
+        allowAiFallback: Boolean = true
+    ) {
         val controller = captureController
         if (controller == null || !OverlayRuntimeState.state.value.hasMediaProjection) {
-            OverlayRuntimeState.setError("التقاط الشاشة غير نشط — أعد تشغيل المساعد")
+            if (!isAutoMode) {
+                launchInGameProjectionPrompt()
+            }
             return
         }
         if (activeScanJob?.isActive == true) return
 
         activeScanJob = serviceScope.launch {
-            OverlayRuntimeState.setScanning(true)
+            if (!isAutoMode) {
+                OverlayRuntimeState.setScanning(true)
+            }
             val startedAt = System.currentTimeMillis()
             try {
-                // Briefly hide the overlay arc so Gemini sees the clean game screen
-                trajectoryView?.visibility = View.INVISIBLE
-                delay(90)
+                // Only hide overlay before capture when manually scanning or using orange line color
+                // so fast auto-tracking with cyan/green/white stays completely flicker-free.
+                val needsHide = !isAutoMode || currentSettings.colorOption == TrajectoryColorOption.ORANGE
+                if (needsHide) {
+                    trajectoryView?.visibility = View.INVISIBLE
+                    delay(90)
+                }
                 val bitmap = controller.captureLatestBitmap()
-                trajectoryView?.visibility = View.VISIBLE
+                if (needsHide) {
+                    trajectoryView?.visibility = View.VISIBLE
+                }
 
                 if (bitmap == null) {
-                    OverlayRuntimeState.setError("لم تصل صورة من الشاشة بعد، حاول مرة أخرى")
+                    if (!isAutoMode) {
+                        OverlayRuntimeState.setError("لم تصل صورة من الشاشة بعد، حاول مرة أخرى")
+                    }
                     return@launch
                 }
 
                 try {
-                    val result = visionAnalyzer.analyzeScreenshot(bitmap)
+                    // 1. Instant on-device Dunk Shot shape & rim detector (<15ms)
+                    val fastShapeResult = kotlinx.coroutines.withContext(Dispatchers.Default) {
+                        DunkShotShapeDetector.detect(bitmap)
+                    }
+                    if (fastShapeResult != null) {
+                        val elapsed = System.currentTimeMillis() - startedAt
+                        OverlayRuntimeState.applyDetection(fastShapeResult, elapsed)
+                        return@launch
+                    }
+
+                    // 2. Fallback to Gemini Vision AI (custom skins, fire trails, or complex scenes)
+                    if (!allowAiFallback) {
+                        return@launch
+                    }
+                    lastCloudFallbackAtMs = System.currentTimeMillis()
+                    if (isAutoMode) {
+                        OverlayRuntimeState.setScanning(true)
+                    }
+                    val aiResult = visionAnalyzer.analyzeScreenshot(bitmap)
                     val elapsed = System.currentTimeMillis() - startedAt
-                    OverlayRuntimeState.applyDetection(result, elapsed)
+                    OverlayRuntimeState.applyDetection(aiResult, elapsed)
                 } finally {
                     if (!bitmap.isRecycled) {
                         bitmap.recycle()
@@ -314,7 +400,7 @@ class OverlayGuideService : Service() {
                 throw e
             } catch (e: Exception) {
                 trajectoryView?.visibility = View.VISIBLE
-                Log.e(TAG, "AI screen scan failed", e)
+                Log.e(TAG, "Screen scan failed", e)
                 OverlayRuntimeState.setError(
                     e.localizedMessage ?: "فشل تحليل الشاشة بالذكاء الاصطناعي"
                 )

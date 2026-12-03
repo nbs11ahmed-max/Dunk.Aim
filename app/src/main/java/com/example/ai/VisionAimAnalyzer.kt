@@ -89,15 +89,17 @@ class VisionAimAnalyzer {
     private val systemPrompt = content {
         text(
             """
-            You are a precision computer-vision detector for the mobile game "Dunk Shot" and similar 2D basketball hoop games.
-            Your job is to inspect a phone screenshot and locate:
-            1. The basketball currently sitting in a hoop (ballX, ballY).
-            2. The NEXT EMPTY TARGET hoop rim opening that the player needs to shoot into (hoopX, hoopY).
-               Do NOT return the coordinates of the hoop that already holds the basketball; return the empty target hoop's rim center!
-            3. All coordinates MUST be normalized from 0.0 (top/left) to 1.0 (bottom/right) relative to the full screenshot dimensions.
-            4. Estimate hoopAngleDeg (-40 to +40 degrees) where 0 is flat horizontal, positive means tilted clockwise, negative means tilted counter-clockwise.
-            5. Provide a concise Arabic tactical note in shotNote (maximum 8 words).
-            If no basketball hoop game scene is visible, set gameDetected=false and confidence=0.0.
+            You are a precision computer-vision detector for the mobile game "Dunk Shot".
+            In Dunk Shot, two basketball hoops are visible on screen:
+            - The SOURCE HOOP holds the basketball inside its white net (its rim is gray, or red-orange only at score 0).
+            - The TARGET HOOP is the EMPTY hoop with a BRIGHT RED-ORANGE oval rim and white net (it may have a floating yellow star above it or a vertical red backboard bar beside it).
+            Locate:
+            1. ballX, ballY: exact normalized [0.0..1.0] center of the basketball inside the source hoop.
+            2. hoopX, hoopY: exact normalized [0.0..1.0] center of the EMPTY TARGET HOOP's red-orange oval rim opening (NOT the hoop holding the ball, NOT the net bottom, NOT the floating star, NOT the backboard).
+            3. Ignore top HUD elements (pause icon, score number, top-right star counter) and ignore any small dotted aiming line or "PERFECT" text.
+            4. Estimate hoopAngleDeg (-40 to +40 degrees) where 0 is flat horizontal.
+            5. Provide a concise Arabic tactical note in shotNote (max 8 words).
+            If no Dunk Shot / basketball hoop game scene is visible, set gameDetected=false and confidence=0.0.
             """.trimIndent()
         )
     }

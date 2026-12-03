@@ -48,7 +48,7 @@ object TrajectorySolver {
         val dist = sqrt(dx * dx + dy * dy).coerceAtLeast(0.05f)
 
         // Arc clearance above the higher of ball/hoop, scaled by user gravity calibration & AI tip
-        val arcLift = (0.09f + dist * 0.30f) *
+        val arcLift = (0.11f + dist * 0.34f) *
             recommendedArcHeight.coerceIn(0.45f, 1.45f) *
             settings.gravityScale.coerceIn(0.55f, 1.85f)
 

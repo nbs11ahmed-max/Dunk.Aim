@@ -3,7 +3,6 @@ package com.example
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -23,6 +22,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.ai.configureAppCheck
 import com.example.data.OverlayRuntimeState
+import com.example.overlay.MediaProjectionHelper
 import com.example.overlay.OverlayGuideService
 import com.example.ui.DunkGuideApp
 import com.example.ui.MainViewModel
@@ -136,7 +136,6 @@ class MainActivity : ComponentActivity() {
             launchOverlaySettings()
             return
         }
-        val projectionManager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-        mediaProjectionLauncher.launch(projectionManager.createScreenCaptureIntent())
+        mediaProjectionLauncher.launch(MediaProjectionHelper.createScreenCaptureIntent(this))
     }
 }

@@ -1,5 +1,6 @@
 package com.example.overlay
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -20,8 +21,10 @@ import android.view.WindowManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.roundToInt
 
 private const val TAG = "ScreenCaptureController"
+private const val MAX_CAPTURE_WIDTH = 720
 
 class ScreenCaptureController(
     private val context: Context,
@@ -38,6 +41,7 @@ class ScreenCaptureController(
     private val lock = Any()
     private var cachedBitmap: Bitmap? = null
     private val isActive = AtomicBoolean(false)
+    private val releasedByClient = AtomicBoolean(false)
 
     private var captureWidth: Int = 720
     private var captureHeight: Int = 1280
@@ -45,28 +49,43 @@ class ScreenCaptureController(
 
     private val projectionCallback = object : MediaProjection.Callback() {
         override fun onStop() {
-            Log.i(TAG, "MediaProjection stopped by user or system.")
-            release()
-            mainHandler.post { onProjectionStopped() }
+            val wasClientRelease = releasedByClient.get()
+            Log.i(TAG, "MediaProjection.onStop() called (wasClientRelease=$wasClientRelease)")
+            releaseInternal(fromSystemStop = true)
+            if (!wasClientRelease) {
+                mainHandler.post { onProjectionStopped() }
+            }
         }
 
         override fun onCapturedContentResize(width: Int, height: Int) {
-            if (width > 0 && height > 0 && (width != captureWidth || height != captureHeight)) {
-                Log.d(TAG, "Captured content resized to ${width}x$height")
-                resizeVirtualDisplay(width, height)
+            if (width > 0 && height > 0) {
+                val scaled = scaleMetrics(width, height, captureDensity)
+                if (scaled.first != captureWidth || scaled.second != captureHeight) {
+                    Log.d(TAG, "Captured content resized to ${scaled.first}x${scaled.second}")
+                    resizeVirtualDisplay(scaled.first, scaled.second)
+                }
             }
         }
     }
 
     fun start(resultCode: Int, data: Intent): Boolean {
+        if (resultCode != Activity.RESULT_OK) return false
         release()
+        releasedByClient.set(false)
+
         val manager = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-        val projection = manager.getMediaProjection(resultCode, data) ?: return false
+        val projection = try {
+            manager.getMediaProjection(resultCode, data)
+        } catch (e: Exception) {
+            Log.e(TAG, "getMediaProjection failed", e)
+            return false
+        } ?: return false
 
         val bounds = resolveScreenMetrics()
-        captureWidth = bounds.first
-        captureHeight = bounds.second
-        captureDensity = bounds.third
+        val scaled = scaleMetrics(bounds.first, bounds.second, bounds.third)
+        captureWidth = scaled.first
+        captureHeight = scaled.second
+        captureDensity = scaled.third
 
         val thread = HandlerThread("DunkGuideCapture").apply { start() }
         captureThread = thread
@@ -93,14 +112,17 @@ class ScreenCaptureController(
         }
     }
 
-    private fun setupImageReaderAndDisplay(
-        projection: MediaProjection,
-        width: Int,
-        height: Int,
-        density: Int,
-        handler: Handler
-    ) {
-        val reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
+    private fun scaleMetrics(rawWidth: Int, rawHeight: Int, rawDensity: Int): Triple<Int, Int, Int> {
+        if (rawWidth <= MAX_CAPTURE_WIDTH) {
+            return Triple(rawWidth, rawHeight, rawDensity)
+        }
+        val ratio = MAX_CAPTURE_WIDTH.toFloat() / rawWidth.toFloat()
+        val scaledHeight = (rawHeight * ratio).roundToInt().coerceAtLeast(320)
+        val scaledDensity = (rawDensity * ratio).roundToInt().coerceAtLeast(120)
+        return Triple(MAX_CAPTURE_WIDTH, scaledHeight, scaledDensity)
+    }
+
+    private fun attachImageReaderListener(reader: ImageReader, handler: Handler) {
         reader.setOnImageAvailableListener({ r ->
             val image = try {
                 r.acquireLatestImage()
@@ -122,6 +144,17 @@ class ScreenCaptureController(
                 }
             }
         }, handler)
+    }
+
+    private fun setupImageReaderAndDisplay(
+        projection: MediaProjection,
+        width: Int,
+        height: Int,
+        density: Int,
+        handler: Handler
+    ) {
+        val reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
+        attachImageReaderListener(reader, handler)
 
         imageReader = reader
         virtualDisplay = projection.createVirtualDisplay(
@@ -137,14 +170,22 @@ class ScreenCaptureController(
     }
 
     private fun resizeVirtualDisplay(newWidth: Int, newHeight: Int) {
-        val projection = mediaProjection ?: return
+        val display = virtualDisplay ?: return
         val handler = captureHandler ?: return
         try {
-            virtualDisplay?.release()
-            imageReader?.close()
+            val newReader = ImageReader.newInstance(newWidth, newHeight, PixelFormat.RGBA_8888, 2)
+            attachImageReaderListener(newReader, handler)
+
+            display.resize(newWidth, newHeight, captureDensity)
+            display.surface = newReader.surface
+
+            val oldReader = imageReader
+            imageReader = newReader
             captureWidth = newWidth
             captureHeight = newHeight
-            setupImageReaderAndDisplay(projection, newWidth, newHeight, captureDensity, handler)
+
+            oldReader?.setOnImageAvailableListener(null, null)
+            oldReader?.close()
         } catch (e: Exception) {
             Log.e(TAG, "Failed to resize virtual display", e)
         }
@@ -203,6 +244,11 @@ class ScreenCaptureController(
     }
 
     fun release() {
+        releasedByClient.set(true)
+        releaseInternal(fromSystemStop = false)
+    }
+
+    private fun releaseInternal(fromSystemStop: Boolean) {
         isActive.set(false)
         try {
             virtualDisplay?.release()
@@ -219,7 +265,9 @@ class ScreenCaptureController(
 
         try {
             mediaProjection?.unregisterCallback(projectionCallback)
-            mediaProjection?.stop()
+            if (!fromSystemStop) {
+                mediaProjection?.stop()
+            }
         } catch (_: Exception) {
         }
         mediaProjection = null

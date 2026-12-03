@@ -38,8 +38,8 @@ class OverlaySettingsRepository(private val context: Context) {
             strokeWidthDp = prefs[Keys.STROKE_WIDTH_DP] ?: 4.5f,
             colorOption = TrajectoryColorOption.fromId(prefs[Keys.COLOR_ID]),
             autoScanEnabled = prefs[Keys.AUTO_SCAN_ENABLED] ?: false,
-            autoScanIntervalMs = prefs[Keys.AUTO_SCAN_INTERVAL_MS] ?: 2200L,
-            showPullBackGuide = prefs[Keys.SHOW_PULLBACK_GUIDE] ?: true,
+            autoScanIntervalMs = prefs[Keys.AUTO_SCAN_INTERVAL_MS] ?: 650L,
+            showPullBackGuide = prefs[Keys.SHOW_PULLBACK_GUIDE] ?: false,
             showLandingReticle = prefs[Keys.SHOW_LANDING_RETICLE] ?: true
         )
     }
@@ -69,7 +69,7 @@ class OverlaySettingsRepository(private val context: Context) {
     }
 
     suspend fun updateAutoScanInterval(intervalMs: Long) {
-        context.dataStore.edit { it[Keys.AUTO_SCAN_INTERVAL_MS] = intervalMs.coerceIn(1200L, 5000L) }
+        context.dataStore.edit { it[Keys.AUTO_SCAN_INTERVAL_MS] = intervalMs.coerceIn(400L, 4000L) }
     }
 
     suspend fun updateShowPullBackGuide(show: Boolean) {

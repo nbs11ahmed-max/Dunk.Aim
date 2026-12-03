@@ -90,6 +90,7 @@ class TrajectoryOverlayView(
     }
 
     private val arcPath = Path()
+    private val screenLoc = IntArray(2)
 
     private enum class DragTarget { NONE, BALL, HOOP }
     private var activeDragTarget = DragTarget.NONE
@@ -100,13 +101,32 @@ class TrajectoryOverlayView(
         invalidate()
     }
 
+    private fun resolveFullScreenBounds(): Pair<Float, Float> {
+        val wm = context.getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager
+        return if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+            val rect = wm.maximumWindowMetrics.bounds
+            rect.width().toFloat().coerceAtLeast(1f) to rect.height().toFloat().coerceAtLeast(1f)
+        } else {
+            val dm = resources.displayMetrics
+            dm.widthPixels.toFloat().coerceAtLeast(1f) to dm.heightPixels.toFloat().coerceAtLeast(1f)
+        }
+    }
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         if (!snapshot.isLineVisible) return
 
-        val w = width.toFloat()
-        val h = height.toFloat()
-        if (w <= 0f || h <= 0f) return
+        val vw = width.toFloat()
+        val vh = height.toFloat()
+        if (vw <= 0f || vh <= 0f) return
+
+        val (screenW, screenH) = resolveFullScreenBounds()
+        getLocationOnScreen(screenLoc)
+        val offX = screenLoc[0].toFloat()
+        val offY = screenLoc[1].toFloat()
+
+        fun toViewX(normX: Float): Float = normX * screenW - offX
+        fun toViewY(normY: Float): Float = normY * screenH - offY
 
         val baseColor = settings.colorOption.argb
         val alpha255 = (settings.lineOpacity.coerceIn(0.2f, 0.95f) * 255).toInt()
@@ -118,15 +138,15 @@ class TrajectoryOverlayView(
             hoopAngleDeg = snapshot.hoopAngleDeg,
             settings = settings,
             recommendedArcHeight = snapshot.recommendedArcHeight,
-            aspectRatio = w / h,
+            aspectRatio = screenW / screenH,
             sampleCount = 34
         )
 
         // 1. Build parabolic curve path
         arcPath.reset()
         solution.points.forEachIndexed { index, pt ->
-            val px = pt.x * w
-            val py = pt.y * h
+            val px = toViewX(pt.x)
+            val py = toViewY(pt.y)
             if (index == 0) arcPath.moveTo(px, py) else arcPath.lineTo(px, py)
         }
 
@@ -139,20 +159,20 @@ class TrajectoryOverlayView(
         coreLinePaint.strokeWidth = strokePx * 0.75f
         canvas.drawPath(arcPath, coreLinePaint)
 
-        // Luminous aiming dots along the arc (every 2nd point for clean Dunk Shot visual rhythm)
+        // Luminous aiming dots along the arc
         dotPaint.color = withAlpha(baseColor, alpha255)
         for (i in 2 until solution.points.size step 2) {
             val pt = solution.points[i]
             val radius = (strokePx * 0.65f) * (1f - (i.toFloat() / solution.points.size) * 0.22f)
-            canvas.drawCircle(pt.x * w, pt.y * h, radius.coerceAtLeast(2f * density), dotPaint)
+            canvas.drawCircle(toViewX(pt.x), toViewY(pt.y), radius.coerceAtLeast(2f * density), dotPaint)
         }
 
-        // 2. Pull-back guide line & target ring behind the ball
-        val ballPxX = snapshot.ballPoint.x * w
-        val ballPxY = snapshot.ballPoint.y * h
+        // 2. Pull-back guide line & target ring behind the ball (optional)
+        val ballPxX = toViewX(snapshot.ballPoint.x)
+        val ballPxY = toViewY(snapshot.ballPoint.y)
         if (settings.showPullBackGuide) {
-            val pullX = solution.pullBackPoint.x * w
-            val pullY = solution.pullBackPoint.y * h
+            val pullX = toViewX(solution.pullBackPoint.x)
+            val pullY = toViewY(solution.pullBackPoint.y)
 
             pullLinePaint.color = withAlpha(baseColor, (alpha255 * 0.65f).toInt())
             pullLinePaint.strokeWidth = strokePx * 0.6f
@@ -177,9 +197,9 @@ class TrajectoryOverlayView(
             canvas.drawText("الكرة", ballPxX, ballPxY - ballRadiusPx - 6f * density, labelSmallPaint)
         }
 
-        // 4. Target hoop rim reticle + entry arrow
-        val hoopPxX = snapshot.hoopPoint.x * w
-        val hoopPxY = snapshot.hoopPoint.y * h
+        // 4. Target hoop rim reticle + entry bar
+        val hoopPxX = toViewX(snapshot.hoopPoint.x)
+        val hoopPxY = toViewY(snapshot.hoopPoint.y)
         if (settings.showLandingReticle || snapshot.isManualEditMode) {
             val hoopRadius = if (snapshot.isManualEditMode) 28f * density else 20f * density
             hoopRingPaint.color = withAlpha(baseColor, if (snapshot.isManualEditMode) 250 else alpha255)
@@ -204,7 +224,7 @@ class TrajectoryOverlayView(
         }
 
         // 5. Subtle status HUD chip at top-center
-        drawStatusChip(canvas, w, baseColor, solution.launchAngleDeg.toInt())
+        drawStatusChip(canvas, vw, baseColor, solution.launchAngleDeg.toInt())
     }
 
     private fun drawStatusChip(canvas: Canvas, widthPx: Float, accentColor: Int, angleDeg: Int) {
@@ -240,15 +260,15 @@ class TrajectoryOverlayView(
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (!snapshot.isManualEditMode) return false
-        val w = width.toFloat().coerceAtLeast(1f)
-        val h = height.toFloat().coerceAtLeast(1f)
-        val x = event.x
-        val y = event.y
+        val (screenW, screenH) = resolveFullScreenBounds()
+        getLocationOnScreen(screenLoc)
+        val sx = event.x + screenLoc[0].toFloat()
+        val sy = event.y + screenLoc[1].toFloat()
 
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                val ballDist = hypot(x - snapshot.ballPoint.x * w, y - snapshot.ballPoint.y * h)
-                val hoopDist = hypot(x - snapshot.hoopPoint.x * w, y - snapshot.hoopPoint.y * h)
+                val ballDist = hypot(sx - snapshot.ballPoint.x * screenW, sy - snapshot.ballPoint.y * screenH)
+                val hoopDist = hypot(sx - snapshot.hoopPoint.x * screenW, sy - snapshot.hoopPoint.y * screenH)
                 val hitSlop = 56f * density
                 activeDragTarget = when {
                     ballDist <= hitSlop && ballDist <= hoopDist -> DragTarget.BALL
@@ -259,8 +279,8 @@ class TrajectoryOverlayView(
             }
             MotionEvent.ACTION_MOVE -> {
                 val norm = NormalizedPoint(
-                    x = (x / w).coerceIn(0.03f, 0.97f),
-                    y = (y / h).coerceIn(0.05f, 0.95f)
+                    x = (sx / screenW).coerceIn(0.03f, 0.97f),
+                    y = (sy / screenH).coerceIn(0.05f, 0.95f)
                 )
                 when (activeDragTarget) {
                     DragTarget.BALL -> onManualPointsChanged(norm, null)

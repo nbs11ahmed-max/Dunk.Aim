@@ -43,8 +43,8 @@ data class OverlaySettings(
     val strokeWidthDp: Float = 4.5f,
     val colorOption: TrajectoryColorOption = TrajectoryColorOption.CYAN,
     val autoScanEnabled: Boolean = false,
-    val autoScanIntervalMs: Long = 2200L,
-    val showPullBackGuide: Boolean = true,
+    val autoScanIntervalMs: Long = 650L,
+    val showPullBackGuide: Boolean = false,
     val showLandingReticle: Boolean = true
 )
 
