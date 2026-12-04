@@ -33,30 +33,65 @@ object TrajectorySolver {
         // Offset slightly above the tilted hoop rim along its outward normal so the ball drops cleanly inside
         val tiltRad = (hoopAngleDeg.coerceIn(-40f, 40f) * PI / 180.0).toFloat()
         val normalOffset = 0.019f
-        val entryX = (hoop.x + sin(tiltRad) * normalOffset).coerceIn(0.05f, 0.95f)
-        val entryY = (hoop.y - cos(tiltRad) * normalOffset).coerceIn(0.05f, 0.94f)
+        val baseEntryX = (hoop.x + sin(tiltRad) * normalOffset).coerceIn(0.05f, 0.95f)
+        val baseEntryY = (hoop.y - cos(tiltRad) * normalOffset).coerceIn(0.05f, 0.94f)
 
         // Work in aspect-corrected isotropic space (X scaled by aspectRatio, Y in [0..1])
         val bx = clampedBallX * safeAspect
         val by = clampedBallY
-        val hx = entryX * safeAspect
-        val hy = entryY
-
-        val dx = hx - bx
-        val dy = hy - by
-        val dist = sqrt(dx * dx + dy * dy).coerceAtLeast(0.05f)
+        val baseDx = baseEntryX * safeAspect - bx
+        val baseDy = baseEntryY - by
+        val dist = sqrt(baseDx * baseDx + baseDy * baseDy).coerceAtLeast(0.05f)
 
         // If the hoop mouth tilts away from the ball, give extra vertical clearance so we drop over the near rim
-        val tiltsAwayFromBall = (dx > 0.02f && sin(tiltRad) > 0.06f) ||
-            (dx < -0.02f && sin(tiltRad) < -0.06f)
+        val tiltsAwayFromBall = (baseDx > 0.02f && sin(tiltRad) > 0.06f) ||
+            (baseDx < -0.02f && sin(tiltRad) < -0.06f)
         val tiltBoost = if (tiltsAwayFromBall) 1.16f else 1.0f
 
-        // Steep clean-swish arc clearance: combines geometric context, user setting, and learned player arc style
+        val isBlockedByBackboard = recommendedArcHeight >= 1.18f && abs(baseEntryX - clampedBallX) >= 0.16f
+
+        // Evaluate custom tactical rules taught by the player via Coaching Chat
+        var rulePowerFactor = 1.0f
+        var ruleArcFactor = 1.0f
+        var ruleAimXOffset = 0f
+        var ruleBankOverride: Boolean? = null
+
+        for (rule in learnedProfile.customRules) {
+            val matches = when (rule.condition) {
+                RuleCondition.ALL -> true
+                RuleCondition.NEAR -> dist < 0.36f
+                RuleCondition.MID -> dist in 0.36f..0.54f
+                RuleCondition.FAR -> dist > 0.54f
+                RuleCondition.HIGH_HOOP -> baseEntryY < by - 0.20f
+                RuleCondition.LOW_HOOP -> baseEntryY > by + 0.06f
+                RuleCondition.TILTED_ANY -> abs(hoopAngleDeg) >= 10f
+                RuleCondition.TILTED_AWAY -> tiltsAwayFromBall
+                RuleCondition.BLOCKED_BACKBOARD -> isBlockedByBackboard
+            }
+            if (matches) {
+                rulePowerFactor *= rule.powerMultiplier.coerceIn(0.75f, 1.32f)
+                ruleArcFactor *= rule.arcMultiplier.coerceIn(0.75f, 1.40f)
+                ruleAimXOffset += rule.aimXOffset.coerceIn(-0.05f, 0.05f)
+                if (rule.forceWallBank != null) {
+                    ruleBankOverride = rule.forceWallBank
+                }
+            }
+        }
+        rulePowerFactor = rulePowerFactor.coerceIn(0.72f, 1.38f)
+        ruleArcFactor = ruleArcFactor.coerceIn(0.72f, 1.45f)
+        val entryX = (baseEntryX + ruleAimXOffset.coerceIn(-0.06f, 0.06f)).coerceIn(0.04f, 0.96f)
+        val entryY = baseEntryY
+        val hx = entryX * safeAspect
+        val hy = entryY
+        val dx = hx - bx
+
+        // Steep clean-swish arc clearance: combines geometric context, user setting, learned style, and chat rules
         val effectiveArcScale = learnedProfile.arcForShot(hoopAngleDeg, recommendedArcHeight)
         val rawArcLift = (0.122f + dist * 0.34f) *
             recommendedArcHeight.coerceIn(0.45f, 1.45f) *
             settings.gravityScale.coerceIn(0.55f, 1.85f) *
             effectiveArcScale *
+            ruleArcFactor *
             tiltBoost
 
         // Keep apex safely inside visible playfield (below top HUD bar at ~0.08f)
@@ -72,10 +107,12 @@ object TrajectorySolver {
         val tDown = sqrt(2f * drop / g)
         val totalTime = (tUp + tDown).coerceAtLeast(0.08f)
 
-        // If target hoop has a near-side backboard blocking direct flight AND player learned/enabled wall-banking:
-        // mirror entry target across the opposite side wall so the ball banks cleanly into the open mouth!
-        val isBlockedByBackboard = recommendedArcHeight >= 1.18f && abs(entryX - clampedBallX) >= 0.16f
-        val useWallBank = learnedProfile.preferBankOnBlockedHoop && isBlockedByBackboard
+        // Wall-bank decision: explicit matching chat rule overrides default learned setting
+        val useWallBank = when {
+            ruleBankOverride == true && abs(entryX - clampedBallX) >= 0.14f -> true
+            ruleBankOverride == false -> false
+            else -> learnedProfile.preferBankOnBlockedHoop && isBlockedByBackboard
+        }
 
         val vy0 = -sqrt(2f * g * rise)
         val vx0: Float
@@ -146,13 +183,13 @@ object TrajectorySolver {
         )
 
         // Calibrated finger-swipe vector in screen-normalized coordinates (opposite to launch velocity):
-        // Uses distance-band learned power when learnedProfile is provided, or sessionPowerMultiplier override.
+        // Combines distance-band learned power and matching chat tactical rule power adjustment.
         val bandScale = if (sessionPowerMultiplier != 1.0f) {
             sessionPowerMultiplier
         } else {
             learnedProfile.powerForDistance(dist)
         }
-        val combinedPowerScale = (settings.throwPowerScale * bandScale).coerceIn(0.55f, 1.85f)
+        val combinedPowerScale = (settings.throwPowerScale * bandScale * rulePowerFactor).coerceIn(0.55f, 1.85f)
         val swipeDistanceIso = (0.012f + vMag * 0.123f * combinedPowerScale)
             .coerceIn(0.072f, 0.255f)
         val swipeDragNormX = -((vx0 / vMag) * swipeDistanceIso) / safeAspect

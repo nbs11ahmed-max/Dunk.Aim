@@ -10,6 +10,8 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -23,11 +25,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.InputChip
+import androidx.compose.material3.InputChipDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
@@ -68,6 +73,7 @@ import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sin
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CalibrationLabScreen(
     settings: OverlaySettings,
@@ -83,6 +89,8 @@ fun CalibrationLabScreen(
     onShowPullBackChange: (Boolean) -> Unit,
     onShowReticleChange: (Boolean) -> Unit,
     onPreferBankChange: (Boolean) -> Unit,
+    onToggleLearningLocked: (Boolean) -> Unit,
+    onRemoveRule: (String) -> Unit,
     onResetLearnedProfile: () -> Unit,
     onResetDefaults: () -> Unit,
     onBackToHome: () -> Unit,
@@ -377,10 +385,52 @@ fun CalibrationLabScreen(
                         color = MatrixGreen
                     )
                     ToggleRow(
+                        title = "تثبيت التعلّم (منع أي تغيير تلقائي 🔒)",
+                        checked = learnedProfile.learningLocked,
+                        onCheckedChange = onToggleLearningLocked
+                    )
+                    ToggleRow(
                         title = "تفعيل ارتداد الجدار عند السلة المغلقة 🧱",
                         checked = learnedProfile.preferBankOnBlockedHoop,
                         onCheckedChange = onPreferBankChange
                     )
+                    if (learnedProfile.customRules.isNotEmpty()) {
+                        Text(
+                            text = "قواعد شات التدريب المفعّلة:",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = CyberCyan
+                        )
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            learnedProfile.customRules.forEach { rule ->
+                                InputChip(
+                                    selected = true,
+                                    onClick = { onRemoveRule(rule.id) },
+                                    label = {
+                                        Text(
+                                            text = "${rule.condition.labelAr}: ${rule.titleAr}",
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                    },
+                                    trailingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Default.Close,
+                                            contentDescription = "حذف القاعدة",
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    },
+                                    colors = InputChipDefaults.inputChipColors(
+                                        selectedContainerColor = MatrixGreen.copy(alpha = 0.14f),
+                                        selectedLabelColor = MatrixGreen,
+                                        selectedTrailingIconColor = MatrixGreen
+                                    )
+                                )
+                            }
+                        }
+                    }
                     OutlinedButton(
                         onClick = onResetLearnedProfile,
                         modifier = Modifier

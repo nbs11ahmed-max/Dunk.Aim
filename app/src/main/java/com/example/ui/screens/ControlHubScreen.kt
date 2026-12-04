@@ -64,6 +64,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Forum
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.VideoFile
 import androidx.compose.material3.LinearProgressIndicator
@@ -81,6 +84,7 @@ import com.example.ui.theme.CyberCyan
 import com.example.ui.theme.MatrixGreen
 import com.example.ui.theme.MidnightCourt
 import com.example.ui.theme.NeonOrange
+import com.example.ui.theme.WarmAmber
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -103,8 +107,10 @@ fun ControlHubScreen(
     onAutoScanMaxCountChange: (Int) -> Unit,
     onToggleAutoThrow: (Boolean) -> Unit,
     onToggleLearningMode: (Boolean) -> Unit,
+    onToggleLearningLocked: (Boolean) -> Unit,
     onVideoPickedForLearning: (Uri) -> Unit,
     onToggleOfflineBeast: (Boolean) -> Unit,
+    onOpenCoachChat: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val videoPickerLauncher = rememberLauncherForActivityResult(
@@ -442,14 +448,14 @@ fun ControlHubScreen(
                         }
                     }
 
-                    // Offline Human-Play Learning toggle row
+                    // Offline Human-Play Learning + Freeze Lock card
                     Surface(
                         color = CourtCardElevated,
                         shape = MaterialTheme.shapes.medium,
-                        border = if (settings.learningModeEnabled) {
-                            BorderStroke(1.dp, CyberCyan.copy(alpha = 0.65f))
-                        } else {
-                            null
+                        border = when {
+                            learnedProfile.learningLocked -> BorderStroke(1.dp, WarmAmber.copy(alpha = 0.65f))
+                            settings.learningModeEnabled -> BorderStroke(1.dp, CyberCyan.copy(alpha = 0.65f))
+                            else -> null
                         }
                     ) {
                         Column(
@@ -471,7 +477,7 @@ fun ControlHubScreen(
                                     Icon(
                                         imageVector = Icons.Default.School,
                                         contentDescription = null,
-                                        tint = CyberCyan
+                                        tint = if (learnedProfile.learningLocked) MaterialTheme.colorScheme.onSurfaceVariant else CyberCyan
                                     )
                                     Column {
                                         Text(
@@ -479,14 +485,19 @@ fun ControlHubScreen(
                                             style = MaterialTheme.typography.titleMedium
                                         )
                                         Text(
-                                            text = "العب بطريقتك أوفلاين أو أونلاين وسيحلل التطبيق قوسك وسرعة رميك ليقلد أسلوبك بدقة",
+                                            text = if (learnedProfile.learningLocked) {
+                                                "التعلّم التلقائي متوقف لأنك ثبّت إعداداتك المحفوظة 🔒"
+                                            } else {
+                                                "العب بطريقتك أوفلاين أو أونلاين وسيحلل التطبيق قوسك وسرعة رميك ليقلد أسلوبك بدقة"
+                                            },
                                             style = MaterialTheme.typography.bodyMedium,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
                                 }
                                 Switch(
-                                    checked = settings.learningModeEnabled,
+                                    checked = settings.learningModeEnabled && !learnedProfile.learningLocked,
+                                    enabled = !learnedProfile.learningLocked,
                                     onCheckedChange = onToggleLearningMode,
                                     modifier = Modifier.testTag("learning_mode_switch"),
                                     colors = SwitchDefaults.colors(
@@ -494,6 +505,61 @@ fun ControlHubScreen(
                                         checkedTrackColor = CyberCyan
                                     )
                                 )
+                            }
+
+                            // Lock / Freeze Learning Switch
+                            Surface(
+                                color = MidnightCourt.copy(alpha = 0.55f),
+                                shape = MaterialTheme.shapes.small,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (learnedProfile.learningLocked) WarmAmber.copy(alpha = 0.65f) else CourtOutline
+                                )
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        modifier = Modifier.weight(1f),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (learnedProfile.learningLocked) Icons.Default.Lock else Icons.Default.LockOpen,
+                                            contentDescription = null,
+                                            tint = if (learnedProfile.learningLocked) WarmAmber else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Column {
+                                            Text(
+                                                text = "تثبيت التعلّم (إيقاف التعديل التلقائي 🔒)",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = if (learnedProfile.learningLocked) WarmAmber else MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = if (learnedProfile.learningLocked) {
+                                                    "محمي: لن يتغير القوس أو القوة أثناء اللعب أو الأخطاء"
+                                                } else {
+                                                    "فعّله بعد الوصول لأفضل وزنية لحمايتها من أي زيادة أو نقص"
+                                                },
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                    Switch(
+                                        checked = learnedProfile.learningLocked,
+                                        onCheckedChange = onToggleLearningLocked,
+                                        modifier = Modifier.testTag("learning_lock_switch"),
+                                        colors = SwitchDefaults.colors(
+                                            checkedThumbColor = Color(0xFF1F1400),
+                                            checkedTrackColor = WarmAmber
+                                        )
+                                    )
+                                }
                             }
 
                             Row(
@@ -513,8 +579,8 @@ fun ControlHubScreen(
                                     modifier = Modifier.weight(1f)
                                 )
                                 MemoryStatBadge(
-                                    label = "ارتداد الجدار 🧱",
-                                    value = "${learnedProfile.bankShotsObserved}",
+                                    label = "قواعد الشات 💬",
+                                    value = "${learnedProfile.customRules.size}",
                                     accent = NeonOrange,
                                     modifier = Modifier.weight(1f)
                                 )
@@ -526,7 +592,7 @@ fun ControlHubScreen(
                                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
                                     )
                                 },
-                                enabled = videoLearningState !is VideoLearningUiState.Analyzing,
+                                enabled = !learnedProfile.learningLocked && videoLearningState !is VideoLearningUiState.Analyzing,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(48.dp)
@@ -536,11 +602,29 @@ fun ControlHubScreen(
                                 Icon(Icons.Default.VideoFile, contentDescription = null)
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = if (videoLearningState is VideoLearningUiState.Analyzing) {
-                                        "جاري تحليل الفيديو واستخراج أسلوبك..."
-                                    } else {
-                                        "رفع فيديو لعب للتعلّم الدقيق 🎬"
+                                    text = when {
+                                        learnedProfile.learningLocked -> "التعلّم مثبّت 🔒 (فك التثبيت لرفع فيديو)"
+                                        videoLearningState is VideoLearningUiState.Analyzing -> "جاري تحليل الفيديو واستخراج أسلوبك..."
+                                        else -> "رفع فيديو لعب للتعلّم الدقيق 🎬"
                                     },
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                            }
+
+                            OutlinedButton(
+                                onClick = onOpenCoachChat,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("open_coach_chat_button"),
+                                border = BorderStroke(1.dp, CyberCyan.copy(alpha = 0.55f)),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = CyberCyan),
+                                shape = MaterialTheme.shapes.medium
+                            ) {
+                                Icon(Icons.Default.Forum, contentDescription = null)
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "شات التدريب وتوجيه الذكاء مباشرة 💬",
                                     style = MaterialTheme.typography.labelLarge
                                 )
                             }

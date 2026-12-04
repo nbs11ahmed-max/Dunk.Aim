@@ -50,6 +50,36 @@ data class AimDetectionResult(
     val shotNote: String
 )
 
+enum class RuleCondition(
+    val id: String,
+    val labelAr: String
+) {
+    ALL("all", "كل الرميات"),
+    NEAR("near", "مسافة قريبة"),
+    MID("mid", "مسافة متوسطة"),
+    FAR("far", "مسافة بعيدة"),
+    HIGH_HOOP("high_hoop", "سلة مرتفعة"),
+    LOW_HOOP("low_hoop", "سلة منخفضة"),
+    TILTED_ANY("tilted_any", "سلة مائلة"),
+    TILTED_AWAY("tilted_away", "مائلة بعيداً"),
+    BLOCKED_BACKBOARD("blocked", "سلة مسدودة بلوحة");
+
+    companion object {
+        fun fromId(id: String?): RuleCondition =
+            entries.firstOrNull { it.id == id?.trim()?.lowercase() } ?: ALL
+    }
+}
+
+data class TacticalRule(
+    val id: String,
+    val condition: RuleCondition,
+    val titleAr: String,
+    val powerMultiplier: Float = 1.0f,
+    val arcMultiplier: Float = 1.0f,
+    val aimXOffset: Float = 0f,
+    val forceWallBank: Boolean? = null
+)
+
 data class LearnedCalibrationProfile(
     val nearPowerScale: Float = 1.0f,
     val midPowerScale: Float = 1.0f,
@@ -57,6 +87,8 @@ data class LearnedCalibrationProfile(
     val learnedArcScale: Float = 1.0f,
     val hardAngleArcScale: Float = 1.0f,
     val preferBankOnBlockedHoop: Boolean = false,
+    val learningLocked: Boolean = false,
+    val customRules: List<TacticalRule> = emptyList(),
     val bankShotsObserved: Int = 0,
     val videoShotsLearned: Int = 0,
     val lastVideoSummaryAr: String = "",

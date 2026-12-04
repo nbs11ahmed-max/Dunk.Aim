@@ -9,6 +9,9 @@ import android.os.Build
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.ai.CoachTurnHistory
+import com.example.ai.CoachingChatAgent
+import com.example.ai.CoachingChatReply
 import com.example.ai.GameplayVideoLearner
 import com.example.ai.VideoLearningResult
 import com.example.ai.VisionAimAnalyzer
@@ -20,6 +23,7 @@ import com.example.physics.AimDetectionResult
 import com.example.physics.DetectionEngineMode
 import com.example.physics.LearnedCalibrationProfile
 import com.example.physics.OverlaySettings
+import com.example.physics.TacticalRule
 import com.example.physics.TrajectoryColorOption
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -28,8 +32,12 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Locale
+import java.util.UUID
+import kotlin.math.abs
 
 private const val TAG = "MainViewModel"
 
@@ -61,11 +69,31 @@ sealed interface VideoLearningUiState {
     ) : VideoLearningUiState
 }
 
+data class CoachChatMessage(
+    val id: String,
+    val isUser: Boolean,
+    val text: String,
+    val appliedBadge: String? = null,
+    val isError: Boolean = false
+)
+
+data class CoachingChatUiState(
+    val messages: List<CoachChatMessage> = listOf(welcomeChatMessage()),
+    val isSending: Boolean = false
+)
+
+private fun welcomeChatMessage(): CoachChatMessage = CoachChatMessage(
+    id = "welcome",
+    isUser = false,
+    text = "أهلاً بك في شات تدريب DunkAim 💬\nأخبرني بأي أسلوب أو تصحيح تريده مثل: «لما السلة مسدودة اضربها بالجدار» أو «أنت ترمي بعيد قصير، زد القوة» وسأضيفها مباشرة في الرمي والتصويب."
+)
+
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val settingsRepository = OverlaySettingsRepository(application.applicationContext)
     private val visionAnalyzer = VisionAimAnalyzer()
     private val videoLearner = GameplayVideoLearner(application.applicationContext, visionAnalyzer)
+    private val coachChatAgent = CoachingChatAgent()
 
     val settings: StateFlow<OverlaySettings> = settingsRepository.settingsFlow
         .stateIn(
@@ -89,6 +117,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _videoLearningState = MutableStateFlow<VideoLearningUiState>(VideoLearningUiState.Idle)
     val videoLearningState: StateFlow<VideoLearningUiState> = _videoLearningState.asStateFlow()
+
+    private val _coachChatState = MutableStateFlow(CoachingChatUiState())
+    val coachChatState: StateFlow<CoachingChatUiState> = _coachChatState.asStateFlow()
 
     fun updateGravityScale(value: Float) {
         viewModelScope.launch { settingsRepository.updateGravityScale(value) }
@@ -136,10 +167,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateLearningModeEnabled(enabled: Boolean) {
         viewModelScope.launch {
+            if (enabled && learnedProfile.value.learningLocked) {
+                OverlayRuntimeState.setError("التعلّم مثبّت 🔒 — فك التثبيت أولاً لتفعيل التعلّم التلقائي")
+                settingsRepository.updateLearningModeEnabled(false)
+                return@launch
+            }
             if (enabled) {
                 settingsRepository.updateAutoScanEnabled(false)
             }
             settingsRepository.updateLearningModeEnabled(enabled)
+        }
+    }
+
+    fun updateLearningLocked(locked: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.updateLearningLocked(locked)
+            val updated = learnedProfile.value.copy(learningLocked = locked)
+            OverlayRuntimeState.updateLearnedProfile(
+                profile = updated,
+                note = if (locked) {
+                    "تم تثبيت التعلّم 🔒 — أسلوبك محمي من أي تغيير تلقائي"
+                } else {
+                    "تم فك تثبيت التعلّم 🔓 — التعلّم النشط متاح الآن"
+                }
+            )
         }
     }
 
@@ -166,6 +217,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun analyzeGameplayVideo(uri: Uri) {
         if (_videoLearningState.value is VideoLearningUiState.Analyzing) return
+        if (learnedProfile.value.learningLocked) {
+            _videoLearningState.value = VideoLearningUiState.Error(
+                "التعلّم مثبّت 🔒 — أوقف التثبيت أولاً حتى لا تتغير إعداداتك المحفوظة."
+            )
+            return
+        }
         viewModelScope.launch {
             _videoLearningState.value = VideoLearningUiState.Analyzing(
                 progress = 0.03f,
@@ -195,6 +252,181 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
         }
+    }
+
+    fun sendCoachingMessage(rawInput: String) {
+        val text = rawInput.trim()
+        if (text.isEmpty() || _coachChatState.value.isSending) return
+
+        val priorHistory = _coachChatState.value.messages
+            .filter { it.id != "welcome" && !it.isError }
+            .map { CoachTurnHistory(isUser = it.isUser, text = it.text) }
+
+        val userMsg = CoachChatMessage(
+            id = UUID.randomUUID().toString(),
+            isUser = true,
+            text = text
+        )
+        _coachChatState.update { state ->
+            state.copy(messages = state.messages + userMsg, isSending = true)
+        }
+
+        viewModelScope.launch {
+            try {
+                val reply = coachChatAgent.sendCoachingInstruction(
+                    userMessage = text,
+                    historyTurns = priorHistory,
+                    currentProfile = learnedProfile.value
+                )
+                val (updatedProfile, appliedBadge) = applyCoachingReply(learnedProfile.value, reply)
+                if (appliedBadge != null) {
+                    settingsRepository.saveLearnedProfile(updatedProfile)
+                    OverlayRuntimeState.updateLearnedProfile(
+                        profile = updatedProfile,
+                        note = "تحديث شات التدريب 💬: $appliedBadge"
+                    )
+                }
+                val botMsg = CoachChatMessage(
+                    id = UUID.randomUUID().toString(),
+                    isUser = false,
+                    text = reply.replyAr,
+                    appliedBadge = appliedBadge
+                )
+                _coachChatState.update { state ->
+                    state.copy(messages = state.messages + botMsg, isSending = false)
+                }
+            } catch (e: CancellationException) {
+                _coachChatState.update { it.copy(isSending = false) }
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Coaching chat failed", e)
+                val errMsg = CoachChatMessage(
+                    id = UUID.randomUUID().toString(),
+                    isUser = false,
+                    text = e.localizedMessage ?: "تعذر الاتصال بالمدرب الذكي. تأكد من الإنترنت وحاول مرة أخرى.",
+                    isError = true
+                )
+                _coachChatState.update { state ->
+                    state.copy(messages = state.messages + errMsg, isSending = false)
+                }
+            }
+        }
+    }
+
+    fun removeTacticalRule(ruleId: String) {
+        viewModelScope.launch {
+            val current = learnedProfile.value
+            val updatedRules = current.customRules.filterNot { it.id == ruleId }
+            val updated = current.copy(customRules = updatedRules)
+            settingsRepository.saveLearnedProfile(updated)
+            OverlayRuntimeState.updateLearnedProfile(
+                profile = updated,
+                note = "تم حذف القاعدة التكتيكية ✓"
+            )
+        }
+    }
+
+    fun clearCoachingChat() {
+        if (_coachChatState.value.isSending) return
+        _coachChatState.value = CoachingChatUiState()
+    }
+
+    private fun applyCoachingReply(
+        current: LearnedCalibrationProfile,
+        reply: CoachingChatReply
+    ): Pair<LearnedCalibrationProfile, String?> {
+        if (!reply.shouldApplyUpdate &&
+            !reply.addRule &&
+            reply.removeRuleCondition == null &&
+            abs(reply.globalNearPowerDelta) < 0.005f &&
+            abs(reply.globalMidPowerDelta) < 0.005f &&
+            abs(reply.globalFarPowerDelta) < 0.005f &&
+            abs(reply.globalArcDelta) < 0.005f &&
+            abs(reply.hardAngleArcDelta) < 0.005f &&
+            reply.setPreferWallBank == "keep"
+        ) {
+            return current to null
+        }
+
+        val badges = mutableListOf<String>()
+        var nextRules = current.customRules
+
+        if (reply.removeRuleCondition != null) {
+            val beforeCount = nextRules.size
+            nextRules = nextRules.filterNot { it.condition == reply.removeRuleCondition }
+            if (nextRules.size < beforeCount) {
+                badges.add("تم حذف قاعدة (${reply.removeRuleCondition.labelAr})")
+            }
+        }
+
+        if (reply.addRule) {
+            val newRule = TacticalRule(
+                id = UUID.randomUUID().toString(),
+                condition = reply.ruleCondition,
+                titleAr = reply.ruleTitleAr,
+                powerMultiplier = reply.rulePowerMultiplier,
+                arcMultiplier = reply.ruleArcMultiplier,
+                aimXOffset = reply.ruleAimXOffset,
+                forceWallBank = reply.ruleForceWallBank
+            )
+            // Replace existing rule for the same condition or append
+            val filtered = nextRules.filterNot { it.condition == newRule.condition }
+            nextRules = (filtered + newRule).takeLast(15)
+            badges.add("قاعدة [${newRule.condition.labelAr}]: ${newRule.titleAr}")
+        }
+
+        val newNear = (current.nearPowerScale + reply.globalNearPowerDelta).coerceIn(0.68f, 1.42f)
+        val newMid = (current.midPowerScale + reply.globalMidPowerDelta).coerceIn(0.68f, 1.42f)
+        val newFar = (current.farPowerScale + reply.globalFarPowerDelta).coerceIn(0.68f, 1.42f)
+        val newArc = (current.learnedArcScale + reply.globalArcDelta).coerceIn(0.65f, 1.50f)
+        val newHardArc = (current.hardAngleArcScale + reply.hardAngleArcDelta).coerceIn(0.70f, 1.50f)
+        val newPreferBank = when (reply.setPreferWallBank) {
+            "enable" -> true
+            "disable" -> false
+            else -> current.preferBankOnBlockedHoop
+        }
+
+        if (abs(newNear - current.nearPowerScale) >= 0.005f ||
+            abs(newMid - current.midPowerScale) >= 0.005f ||
+            abs(newFar - current.farPowerScale) >= 0.005f
+        ) {
+            badges.add(
+                String.format(
+                    Locale.US,
+                    "تعديل القوة (%.2f / %.2f / %.2f)",
+                    newNear,
+                    newMid,
+                    newFar
+                )
+            )
+        }
+        if (abs(newArc - current.learnedArcScale) >= 0.005f ||
+            abs(newHardArc - current.hardAngleArcScale) >= 0.005f
+        ) {
+            badges.add(
+                String.format(
+                    Locale.US,
+                    "تعديل القوس (%.2fx)",
+                    newArc
+                )
+            )
+        }
+        if (newPreferBank != current.preferBankOnBlockedHoop) {
+            badges.add(if (newPreferBank) "تفعيل رمية الجدار 🧱" else "إيقاف الجدار التلقائي")
+        }
+
+        val updated = current.copy(
+            nearPowerScale = newNear,
+            midPowerScale = newMid,
+            farPowerScale = newFar,
+            learnedArcScale = newArc,
+            hardAngleArcScale = newHardArc,
+            preferBankOnBlockedHoop = newPreferBank,
+            customRules = nextRules
+        )
+
+        val badgeSummary = if (badges.isEmpty()) null else "✓ " + badges.joinToString(" • ")
+        return updated to badgeSummary
     }
 
     fun resetLearnedProfile() {

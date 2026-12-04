@@ -8,9 +8,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Radar
 import androidx.compose.material.icons.outlined.Tune
@@ -42,6 +44,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.physics.DetectionEngineMode
 import com.example.ui.screens.CalibrationLabScreen
+import com.example.ui.screens.CoachChatScreen
 import com.example.ui.screens.ControlHubScreen
 import com.example.ui.screens.ScreenshotAnalyzerScreen
 import com.example.ui.theme.CourtSurface
@@ -55,6 +58,7 @@ enum class DunkGuideTab(
     val unselectedIcon: ImageVector
 ) {
     CONTROL(R.string.tab_control, Icons.Filled.Radar, Icons.Outlined.Radar),
+    COACH_CHAT(R.string.tab_coach_chat, Icons.Filled.Forum, Icons.Outlined.Forum),
     CALIBRATION(R.string.tab_calibration, Icons.Filled.Tune, Icons.Outlined.Tune),
     ANALYZER(R.string.tab_analyzer, Icons.Filled.PhotoLibrary, Icons.Outlined.PhotoLibrary)
 }
@@ -79,6 +83,7 @@ fun DunkGuideApp(
     val isAutoThrowReady by viewModel.isAutoThrowReady.collectAsStateWithLifecycle()
     val screenshotState by viewModel.screenshotState.collectAsStateWithLifecycle()
     val videoLearningState by viewModel.videoLearningState.collectAsStateWithLifecycle()
+    val coachChatState by viewModel.coachChatState.collectAsStateWithLifecycle()
 
     var currentTab by rememberSaveable { mutableStateOf(DunkGuideTab.CONTROL) }
 
@@ -178,12 +183,24 @@ fun DunkGuideApp(
                                 onAutoScanMaxCountChange = viewModel::updateAutoScanMaxCount,
                                 onToggleAutoThrow = viewModel::updateAutoThrowEnabled,
                                 onToggleLearningMode = viewModel::updateLearningModeEnabled,
+                                onToggleLearningLocked = viewModel::updateLearningLocked,
                                 onVideoPickedForLearning = viewModel::analyzeGameplayVideo,
                                 onToggleOfflineBeast = { offline ->
                                     viewModel.updateDetectionEngineMode(
                                         if (offline) DetectionEngineMode.SHAPE_ONLY else DetectionEngineMode.HYBRID
                                     )
-                                }
+                                },
+                                onOpenCoachChat = { currentTab = DunkGuideTab.COACH_CHAT }
+                            )
+
+                            DunkGuideTab.COACH_CHAT -> CoachChatScreen(
+                                chatState = coachChatState,
+                                learnedProfile = learnedProfile,
+                                onSendMessage = viewModel::sendCoachingMessage,
+                                onToggleLearningLocked = viewModel::updateLearningLocked,
+                                onRemoveRule = viewModel::removeTacticalRule,
+                                onClearChat = viewModel::clearCoachingChat,
+                                onBackToHome = { currentTab = DunkGuideTab.CONTROL }
                             )
 
                             DunkGuideTab.CALIBRATION -> CalibrationLabScreen(
@@ -200,6 +217,8 @@ fun DunkGuideApp(
                                 onShowPullBackChange = viewModel::updateShowPullBackGuide,
                                 onShowReticleChange = viewModel::updateShowLandingReticle,
                                 onPreferBankChange = viewModel::updatePreferBankOnBlockedHoop,
+                                onToggleLearningLocked = viewModel::updateLearningLocked,
+                                onRemoveRule = viewModel::removeTacticalRule,
                                 onResetLearnedProfile = viewModel::resetLearnedProfile,
                                 onResetDefaults = viewModel::resetDefaults,
                                 onBackToHome = { currentTab = DunkGuideTab.CONTROL }

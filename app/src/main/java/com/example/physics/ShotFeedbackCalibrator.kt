@@ -205,6 +205,13 @@ class ShotFeedbackCalibrator {
         settings: OverlaySettings,
         aspectRatio: Float
     ): HumanLearningUpdate {
+        if (currentProfile.learningLocked) {
+            return HumanLearningUpdate(
+                learned = false,
+                updatedProfile = currentProfile,
+                noteAr = "التعلّم مثبّت 🔒 — الإعدادات محمية من التغيير"
+            )
+        }
         if (humanSamples.size < 2) {
             return HumanLearningUpdate(
                 learned = false,
@@ -420,6 +427,26 @@ class ShotFeedbackCalibrator {
         } else if (preferFallFallback) {
             outcome = ShotOutcome.MISSED_FALL_LOST
             powerFactor = 1.05f
+        }
+
+        if (currentProfile.learningLocked) {
+            lastAdjustmentBandPower = currentProfile.powerForDistance(shot.isoDist)
+            flightSamples.clear()
+            val lockedNote = when (outcome) {
+                ShotOutcome.MISSED_SHORT -> "قصيرة — التعلّم مثبّت 🔒 (لم تتغير القوة)"
+                ShotOutcome.MISSED_LONG -> "طويلة — التعلّم مثبّت 🔒 (لم تتغير القوة)"
+                ShotOutcome.MISSED_RIM_BOUNCE -> "ارتدت من الحلقة — التعلّم مثبّت 🔒"
+                ShotOutcome.MISSED_FALL_LOST -> "سقوط الكرة — التعلّم مثبّت 🔒"
+                else -> "التعلّم مثبّت 🔒"
+            }
+            return CalibrationUpdate(
+                outcome = outcome,
+                newPowerMultiplier = lastAdjustmentBandPower,
+                newArcScale = currentProfile.learnedArcScale,
+                streak = 0,
+                updatedProfile = currentProfile,
+                noteAr = lockedNote
+            )
         }
 
         val updatedBandPower = updateBandPower(shot.isoDist, powerFactor)

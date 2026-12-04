@@ -227,8 +227,19 @@ class OverlayGuideService : Service() {
     private fun observeStateAndSettings() {
         serviceScope.launch {
             settingsRepository.learnedProfileFlow.collect { storedProfile ->
+                val wasLocked = calibrator.currentProfile.learningLocked
                 calibrator.syncFromStorage(storedProfile)
                 OverlayRuntimeState.updateLearnedProfile(storedProfile)
+                if (wasLocked != storedProfile.learningLocked) {
+                    controlView?.updateState(OverlayRuntimeState.state.value, currentSettings)
+                    trajectoryView?.updateState(OverlayRuntimeState.state.value, currentSettings)
+                    if (storedProfile.learningLocked) {
+                        if (currentSettings.learningModeEnabled) {
+                            settingsRepository.updateLearningModeEnabled(false)
+                        }
+                        syncHumanLearnLoop()
+                    }
+                }
             }
         }
 
@@ -408,10 +419,10 @@ class OverlayGuideService : Service() {
         humanMissedFrames = 0
         humanFlightSamples.clear()
 
-        if (!currentSettings.learningModeEnabled) return
+        if (!currentSettings.learningModeEnabled || calibrator.currentProfile.learningLocked) return
 
         learnJob = serviceScope.launch {
-            while (currentSettings.learningModeEnabled) {
+            while (currentSettings.learningModeEnabled && !calibrator.currentProfile.learningLocked) {
                 delay(if (humanInFlight) 95L else 120L)
                 val snap = OverlayRuntimeState.state.value
                 if (!snap.hasMediaProjection || snap.isManualEditMode) continue
@@ -666,6 +677,15 @@ class OverlayGuideService : Service() {
                 onThrowLongClick = { toggleContinuousBeastMode() },
                 onToggleLearnClick = {
                     serviceScope.launch {
+                        if (calibrator.currentProfile.learningLocked) {
+                            if (currentSettings.learningModeEnabled) {
+                                settingsRepository.updateLearningModeEnabled(false)
+                            }
+                            OverlayRuntimeState.setError(
+                                "التعلّم مثبّت 🔒 — فك التثبيت من لوحة التحكم لتفعيل التعلّم"
+                            )
+                            return@launch
+                        }
                         val turningOn = !currentSettings.learningModeEnabled
                         if (turningOn) {
                             settingsRepository.updateAutoScanEnabled(false)

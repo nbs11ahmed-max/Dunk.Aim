@@ -274,7 +274,11 @@ class FloatingControlView(
             throwButton.setTextColor(0xFF00E5FF.toInt())
         }
 
-        if (settings.learningModeEnabled) {
+        if (snapshot.learnedProfile.learningLocked) {
+            learnButton.text = "مثبّت 🔒"
+            learnButton.background = pillDrawable(0xFF2D2512.toInt())
+            learnButton.setTextColor(0xFFFFD54F.toInt())
+        } else if (settings.learningModeEnabled) {
             learnButton.text = "يتعلّم 🎓"
             learnButton.background = pillDrawable(0xFF6A1B9A.toInt())
             learnButton.setTextColor(0xFFFFFFFF.toInt())

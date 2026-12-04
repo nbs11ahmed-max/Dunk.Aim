@@ -1,12 +1,16 @@
 package com.example
 
 import com.example.ai.DunkShotShapeDetector
+import com.example.physics.LearnedCalibrationProfile
 import com.example.physics.NormalizedPoint
 import com.example.physics.OverlaySettings
+import com.example.physics.RuleCondition
 import com.example.physics.ShotFeedbackCalibrator
 import com.example.physics.ShotOutcome
+import com.example.physics.TacticalRule
 import com.example.physics.TrajectorySolver
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -427,5 +431,120 @@ class ExampleUnitTest {
         assertEquals(0.45f, result.hoopY, 0.04f)
         // Must detect the near-side backboard and lift the recommended arc above 1.15f to clear it
         assertTrue(result.recommendedArcHeight >= 1.15f)
+    }
+
+    @Test
+    fun learningLock_freezesAllAutoAndHumanCalibrationMutations() {
+        val lockedProfile = LearnedCalibrationProfile(
+            nearPowerScale = 1.07f,
+            midPowerScale = 0.96f,
+            farPowerScale = 1.11f,
+            learnedArcScale = 1.08f,
+            hardAngleArcScale = 1.22f,
+            learningLocked = true,
+            humanShotsLearned = 12
+        )
+        val calibrator = ShotFeedbackCalibrator().apply { syncFromStorage(lockedProfile) }
+        val ball = NormalizedPoint(0.28f, 0.66f)
+        val hoop = NormalizedPoint(0.75f, 0.42f)
+
+        // 1. Human shot while locked must NOT change scales or increment humanShotsLearned
+        val humanUpdate = calibrator.learnFromHumanShot(
+            startBall = ball,
+            targetHoop = hoop,
+            hoopAngleDeg = 0f,
+            recommendedArcHeight = 0.90f,
+            humanSamples = listOf(NormalizedPoint(0.45f, 0.20f), NormalizedPoint(0.70f, 0.39f)),
+            settings = OverlaySettings(),
+            aspectRatio = 9f / 16f
+        )
+        assertFalse(humanUpdate.learned)
+        assertEquals(12, calibrator.currentProfile.humanShotsLearned)
+        assertEquals(1.08f, calibrator.currentProfile.learnedArcScale, 0.0001f)
+
+        // 2. Miss while locked must NOT mutate near/mid/far power or learnedArcScale
+        calibrator.onShotDispatched(ball, hoop, nowMs = 1000L, aspectRatio = 9f / 16f)
+        calibrator.recordFlightSample(NormalizedPoint(0.55f, 0.50f))
+        calibrator.recordFlightSample(NormalizedPoint(0.56f, 0.80f))
+        val missUpdate = calibrator.onBallLostFalling()
+        assertEquals(1.07f, missUpdate.updatedProfile.nearPowerScale, 0.0001f)
+        assertEquals(0.96f, missUpdate.updatedProfile.midPowerScale, 0.0001f)
+        assertEquals(1.11f, missUpdate.updatedProfile.farPowerScale, 0.0001f)
+        assertEquals(1.08f, missUpdate.updatedProfile.learnedArcScale, 0.0001f)
+    }
+
+    @Test
+    fun trajectorySolver_appliesMatchingTacticalRulesAndIgnoresNonMatching() {
+        val ball = NormalizedPoint(0.26f, 0.78f)
+        val highHoop = NormalizedPoint(0.76f, 0.54f) // baseEntryY (0.521) < ballY - 0.20 (0.58) -> HIGH_HOOP & leaves apex headroom
+        val settings = OverlaySettings()
+
+        val base = TrajectorySolver.solve(
+            ball = ball,
+            hoop = highHoop,
+            hoopAngleDeg = 0f,
+            settings = settings,
+            aspectRatio = 9f / 16f
+        )
+
+        val ruledProfile = LearnedCalibrationProfile(
+            customRules = listOf(
+                TacticalRule(
+                    id = "r1",
+                    condition = RuleCondition.HIGH_HOOP,
+                    titleAr = "قوس أعلى وقوة للسلة العالية",
+                    powerMultiplier = 1.15f,
+                    arcMultiplier = 1.25f,
+                    aimXOffset = -0.025f
+                ),
+                TacticalRule(
+                    id = "r2",
+                    condition = RuleCondition.NEAR, // Does NOT match high/far shot
+                    titleAr = "تخفيف القريب فقط",
+                    powerMultiplier = 0.65f,
+                    arcMultiplier = 0.70f
+                )
+            )
+        )
+
+        val ruled = TrajectorySolver.solve(
+            ball = ball,
+            hoop = highHoop,
+            hoopAngleDeg = 0f,
+            settings = settings,
+            aspectRatio = 9f / 16f,
+            learnedProfile = ruledProfile
+        )
+
+        // HIGH_HOOP rule must raise apex (smaller Y), shift entry left, and boost total swipe drag power;
+        // NEAR rule must NOT reduce power.
+        assertTrue(ruled.apexPoint.y < base.apexPoint.y - 0.01f)
+        assertTrue(ruled.entryPoint.x < base.entryPoint.x - 0.015f)
+        val baseDrag = kotlin.math.hypot(base.swipeDragNormX.toDouble(), base.swipeDragNormY.toDouble())
+        val ruledDrag = kotlin.math.hypot(ruled.swipeDragNormX.toDouble(), ruled.swipeDragNormY.toDouble())
+        assertTrue(ruledDrag > baseDrag + 0.01)
+
+        // Rule with forceWallBank=true on BLOCKED_BACKBOARD triggers wall bank even if global preferBank is false
+        val bankRuleProfile = LearnedCalibrationProfile(
+            preferBankOnBlockedHoop = false,
+            customRules = listOf(
+                TacticalRule(
+                    id = "r3",
+                    condition = RuleCondition.BLOCKED_BACKBOARD,
+                    titleAr = "ارتداد الجدار عند الانسداد",
+                    forceWallBank = true
+                )
+            )
+        )
+        val forcedBank = TrajectorySolver.solve(
+            ball = ball,
+            hoop = NormalizedPoint(0.72f, 0.44f),
+            hoopAngleDeg = -8f,
+            settings = settings,
+            recommendedArcHeight = 1.22f,
+            aspectRatio = 9f / 16f,
+            learnedProfile = bankRuleProfile
+        )
+        assertTrue(forcedBank.points.maxOf { it.x } >= 0.90f)
     }
 }

@@ -10,6 +10,7 @@
     <string name="tab_control">لوحة التشغيل</string>
     <string name="tab_calibration">معايرة المسار</string>
     <string name="tab_analyzer">محلل الصور</string>
+    <string name="tab_coach_chat">شات التدريب</string>
     <string name="status_overlay_active">المساعد العائم نشط فوق التطبيقات</string>
     <string name="status_overlay_idle">المساعد متوقف — فعّل الأذونات وابدأ</string>
     <string name="perm_overlay_title">الظهور فوق التطبيقات</string>

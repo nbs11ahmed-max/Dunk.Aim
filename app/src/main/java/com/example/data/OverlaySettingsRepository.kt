@@ -44,6 +44,8 @@ class OverlaySettingsRepository(private val context: Context) {
         val LEARNED_ARC_SCALE = floatPreferencesKey("learned_arc_scale")
         val HARD_ANGLE_ARC_SCALE = floatPreferencesKey("hard_angle_arc_scale")
         val PREFER_BANK_ON_BLOCKED = booleanPreferencesKey("prefer_bank_on_blocked")
+        val LEARNING_LOCKED = booleanPreferencesKey("learning_locked")
+        val CUSTOM_RULES_JSON = stringPreferencesKey("custom_tactical_rules_json")
         val BANK_SHOTS_OBSERVED = intPreferencesKey("bank_shots_observed")
         val VIDEO_SHOTS_LEARNED = intPreferencesKey("video_shots_learned")
         val LAST_VIDEO_SUMMARY_AR = stringPreferencesKey("last_video_summary_ar")
@@ -88,6 +90,8 @@ class OverlaySettingsRepository(private val context: Context) {
                 learnedArcScale = (prefs[Keys.LEARNED_ARC_SCALE] ?: 1.0f).coerceIn(0.70f, 1.42f),
                 hardAngleArcScale = (prefs[Keys.HARD_ANGLE_ARC_SCALE] ?: 1.0f).coerceIn(0.75f, 1.45f),
                 preferBankOnBlockedHoop = prefs[Keys.PREFER_BANK_ON_BLOCKED] ?: false,
+                learningLocked = prefs[Keys.LEARNING_LOCKED] ?: false,
+                customRules = decodeRulesJson(prefs[Keys.CUSTOM_RULES_JSON]),
                 bankShotsObserved = prefs[Keys.BANK_SHOTS_OBSERVED] ?: 0,
                 videoShotsLearned = prefs[Keys.VIDEO_SHOTS_LEARNED] ?: 0,
                 lastVideoSummaryAr = prefs[Keys.LAST_VIDEO_SUMMARY_AR] ?: "",
@@ -171,6 +175,16 @@ class OverlaySettingsRepository(private val context: Context) {
         }
     }
 
+    suspend fun updateLearningLocked(locked: Boolean) {
+        context.dataStore.edit {
+            it[Keys.CALIBRATION_SCHEMA_VERSION] = CURRENT_CALIBRATION_SCHEMA
+            it[Keys.LEARNING_LOCKED] = locked
+            if (locked) {
+                it[Keys.LEARNING_MODE_ENABLED] = false
+            }
+        }
+    }
+
     suspend fun saveLearnedProfile(profile: LearnedCalibrationProfile) {
         context.dataStore.edit { prefs ->
             prefs[Keys.CALIBRATION_SCHEMA_VERSION] = CURRENT_CALIBRATION_SCHEMA
@@ -180,12 +194,71 @@ class OverlaySettingsRepository(private val context: Context) {
             prefs[Keys.LEARNED_ARC_SCALE] = profile.learnedArcScale.coerceIn(0.70f, 1.42f)
             prefs[Keys.HARD_ANGLE_ARC_SCALE] = profile.hardAngleArcScale.coerceIn(0.75f, 1.45f)
             prefs[Keys.PREFER_BANK_ON_BLOCKED] = profile.preferBankOnBlockedHoop
+            prefs[Keys.LEARNING_LOCKED] = profile.learningLocked
+            prefs[Keys.CUSTOM_RULES_JSON] = encodeRulesJson(profile.customRules)
             prefs[Keys.BANK_SHOTS_OBSERVED] = profile.bankShotsObserved.coerceAtLeast(0)
             prefs[Keys.VIDEO_SHOTS_LEARNED] = profile.videoShotsLearned.coerceAtLeast(0)
             prefs[Keys.LAST_VIDEO_SUMMARY_AR] = profile.lastVideoSummaryAr
             prefs[Keys.TOTAL_AUTO_SCORES] = profile.totalAutoScores.coerceAtLeast(0)
             prefs[Keys.TOTAL_AUTO_CORRECTIONS] = profile.totalAutoCorrections.coerceAtLeast(0)
             prefs[Keys.HUMAN_SHOTS_LEARNED] = profile.humanShotsLearned.coerceAtLeast(0)
+        }
+    }
+
+    private fun encodeRulesJson(rules: List<com.example.physics.TacticalRule>): String {
+        val arr = org.json.JSONArray()
+        for (rule in rules.take(15)) {
+            val obj = org.json.JSONObject().apply {
+                put("id", rule.id)
+                put("condition", rule.condition.id)
+                put("titleAr", rule.titleAr)
+                put("power", rule.powerMultiplier.toDouble())
+                put("arc", rule.arcMultiplier.toDouble())
+                put("aimX", rule.aimXOffset.toDouble())
+                put("bank", when (rule.forceWallBank) {
+                    true -> "bank"
+                    false -> "direct"
+                    null -> "none"
+                })
+            }
+            arr.put(obj)
+        }
+        return arr.toString()
+    }
+
+    private fun decodeRulesJson(raw: String?): List<com.example.physics.TacticalRule> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return try {
+            val arr = org.json.JSONArray(raw)
+            val list = ArrayList<com.example.physics.TacticalRule>(arr.length())
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val id = obj.optString("id").ifBlank { "rule_$i" }
+                val cond = com.example.physics.RuleCondition.fromId(obj.optString("condition"))
+                val title = obj.optString("titleAr").ifBlank { cond.labelAr }
+                val power = obj.optDouble("power", 1.0).toFloat().coerceIn(0.75f, 1.32f)
+                val arc = obj.optDouble("arc", 1.0).toFloat().coerceIn(0.75f, 1.40f)
+                val aimX = obj.optDouble("aimX", 0.0).toFloat().coerceIn(-0.05f, 0.05f)
+                val bank = when (obj.optString("bank", "none")) {
+                    "bank" -> true
+                    "direct" -> false
+                    else -> null
+                }
+                list.add(
+                    com.example.physics.TacticalRule(
+                        id = id,
+                        condition = cond,
+                        titleAr = title,
+                        powerMultiplier = power,
+                        arcMultiplier = arc,
+                        aimXOffset = aimX,
+                        forceWallBank = bank
+                    )
+                )
+            }
+            list
+        } catch (_: Exception) {
+            emptyList()
         }
     }
 
