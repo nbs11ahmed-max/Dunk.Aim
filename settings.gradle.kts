@@ -24,5 +24,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "Dunk.Aim"
+rootProject.name = "DunkAim"
 include(":app")

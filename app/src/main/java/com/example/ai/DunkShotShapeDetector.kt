@@ -86,7 +86,8 @@ object DunkShotShapeDetector {
         ignoreLeft: Float = -1f,
         ignoreTop: Float = -1f,
         ignoreRight: Float = -1f,
-        ignoreBottom: Float = -1f
+        ignoreBottom: Float = -1f,
+        allowAnyColorFallback: Boolean = false
     ): NormalizedPoint? {
         if (bitmap.width < 120 || bitmap.height < 180) return null
         val targetW = 160
@@ -106,6 +107,7 @@ object DunkShotShapeDetector {
         val igY0 = if (hasIgnore) ((ignoreTop - 0.01f) * gh).toInt() else -1
         val igY1 = if (hasIgnore) ((ignoreBottom + 0.01f) * gh).toInt() else -1
 
+        val pixels = IntArray(gw * gh)
         val mask = BooleanArray(gw * gh)
         val rowPixels = IntArray(bitmap.width)
         for (gy in yStart until yEnd) {
@@ -113,8 +115,9 @@ object DunkShotShapeDetector {
             val rowOffset = gy * gw
             val inIgnoreY = hasIgnore && gy in igY0..igY1
             for (gx in xStart until xEnd) {
-                if (inIgnoreY && gx in igX0..igX1) continue
                 val c = rowPixels[gx * step]
+                pixels[rowOffset + gx] = c
+                if (inIgnoreY && gx in igX0..igX1) continue
                 val r = (c ushr 16) and 0xFF
                 val g = (c ushr 8) and 0xFF
                 val b = c and 0xFF
@@ -127,14 +130,55 @@ object DunkShotShapeDetector {
 
         val bridged = dilateMask(mask, gw, gh, yStart, yEnd, xStart, xEnd, radius = 1)
         val comps = extractComponents(bridged, gw, gh, yStart, yEnd, xStart, xEnd, minCount = max(14, (gw * gh) / 2600))
-        val best = comps.firstOrNull { comp ->
+        val bestOrange = comps.firstOrNull { comp ->
             val aspect = comp.width.toFloat() / comp.height.toFloat().coerceAtLeast(1f)
             aspect in 0.42f..1.95f && (comp.width.toFloat() / gw) in 0.038f..0.24f
+        }
+        if (bestOrange != null) {
+            return NormalizedPoint(
+                x = (bestOrange.boxCenterX / gw.toFloat()).coerceIn(0.03f, 0.97f),
+                y = (bestOrange.boxCenterY / gh.toFloat()).coerceIn(0.05f, 0.96f)
+            )
+        }
+
+        if (!allowAnyColorFallback) return null
+
+        // Multi-skin fallback (blue, green, purple, patterned balls): find compact non-background circular blobs
+        val bgRgb = estimateBackgroundRgb(pixels, gw, gh, yStart, yEnd, xStart, xEnd)
+        val bgR = bgRgb[0]
+        val bgG = bgRgb[1]
+        val bgB = bgRgb[2]
+        val anyMask = BooleanArray(gw * gh)
+        for (gy in yStart until yEnd) {
+            val rowOffset = gy * gw
+            val inIgnoreY = hasIgnore && gy in igY0..igY1
+            for (gx in xStart until xEnd) {
+                if (inIgnoreY && gx in igX0..igX1) continue
+                val idx = rowOffset + gx
+                val c = pixels[idx]
+                val r = (c ushr 16) and 0xFF
+                val g = (c ushr 8) and 0xFF
+                val b = c and 0xFF
+                val maxC = max(r, max(g, b))
+                val minC = min(r, min(g, b))
+                val bgDiff = abs(r - bgR) + abs(g - bgG) + abs(b - bgB)
+                val isRimRed = r >= 175 && (r - b) >= 78 && (r - g) >= 92 && g in 25..118
+                val isNeutralGrayOrWhite = (maxC - minC) <= 28
+                if (!isRimRed && !isNeutralGrayOrWhite && bgDiff >= 75) {
+                    anyMask[idx] = true
+                }
+            }
+        }
+        val anyComps = extractComponents(anyMask, gw, gh, yStart, yEnd, xStart, xEnd, minCount = max(14, (gw * gh) / 2600))
+        val bestAny = anyComps.firstOrNull { comp ->
+            val aspect = comp.width.toFloat() / comp.height.toFloat().coerceAtLeast(1f)
+            val normW = comp.width.toFloat() / gw
+            aspect in 0.58f..1.68f && normW in 0.045f..0.19f
         } ?: return null
 
         return NormalizedPoint(
-            x = (best.boxCenterX / gw.toFloat()).coerceIn(0.03f, 0.97f),
-            y = (best.boxCenterY / gh.toFloat()).coerceIn(0.05f, 0.96f)
+            x = (bestAny.boxCenterX / gw.toFloat()).coerceIn(0.03f, 0.97f),
+            y = (bestAny.boxCenterY / gh.toFloat()).coerceIn(0.05f, 0.96f)
         )
     }
 
@@ -277,10 +321,18 @@ object DunkShotShapeDetector {
 
         val ballComponents = extractComponents(bridgedBallMask, gw, gh, yStart, yEnd, xStart, xEnd, minCount = minBallPx)
 
-        // 1. Check whether any gray source hoop holds basketball pixels inside its basket pocket
+        // 1. Check whether any gray source hoop (or red hoop at Score 0) holds basketball pixels inside its net pocket
         val grayWithBall = grayRims
             .map { rim -> rim to measureRimOccupancy(rim, rawBallMask, gw, gh) }
-            .maxByOrNull { (rim, occ) -> occ.orangeInsideCount * 2f + rim.score * 10f }
+            .maxByOrNull { (rim, occ) -> occ.orangeInsideCount * 2.5f + rim.score * 10f }
+
+        val redWithBall = if (grayRims.isEmpty() && redRims.size >= 2) {
+            redRims
+                .map { rim -> rim to measureRimOccupancy(rim, rawBallMask, gw, gh) }
+                .maxByOrNull { (_, occ) -> occ.orangeInsideCount }
+        } else {
+            null
+        }
 
         // 2. Score global bridged orange ball blobs, strongly rewarding sitting inside/on a detected rim
         val bestBall = ballComponents
@@ -309,11 +361,18 @@ object DunkShotShapeDetector {
             .maxByOrNull { it.second }
 
         val (ballNormX, ballNormY, usedGrayFallback) = when {
-            // Deep-in-net confirmation inside gray source hoop (weight actual orange pocket 85%)
-            grayWithBall != null && grayWithBall.second.orangeInsideCount >= 5 -> {
+            // Deep-in-net lock inside gray source hoop (steady 55/45 pocket blend prevents net-thread jitter)
+            grayWithBall != null && grayWithBall.second.orangeInsideCount >= 2 -> {
                 val (rim, occ) = grayWithBall
-                val bx = (occ.orangeCenterX * 0.85f + rim.normX * 0.15f).coerceIn(0.04f, 0.96f)
-                val by = (occ.orangeCenterY * 0.85f + (rim.normY + 0.008f) * 0.15f).coerceIn(0.08f, 0.92f)
+                val bx = (occ.orangeCenterX * 0.55f + rim.normX * 0.45f).coerceIn(0.04f, 0.96f)
+                val by = (occ.orangeCenterY * 0.55f + (rim.normY + 0.008f) * 0.45f).coerceIn(0.08f, 0.92f)
+                Triple(bx, by, false)
+            }
+            // Score-0 red source hoop holding deep-in-net ball
+            redWithBall != null && redWithBall.second.orangeInsideCount >= 2 -> {
+                val (rim, occ) = redWithBall
+                val bx = (occ.orangeCenterX * 0.55f + rim.normX * 0.45f).coerceIn(0.04f, 0.96f)
+                val by = (occ.orangeCenterY * 0.55f + (rim.normY + 0.008f) * 0.45f).coerceIn(0.08f, 0.92f)
                 Triple(bx, by, false)
             }
             // Clear orange basketball with rim proximity (or fallback when only ball blob passes)
@@ -385,7 +444,7 @@ object DunkShotShapeDetector {
         val x0 = ((rim.normX - 0.085f) * gw).toInt().coerceIn(0, gw - 1)
         val x1 = ((rim.normX + 0.085f) * gw).toInt().coerceIn(0, gw - 1)
         val y0 = ((rim.normY - 0.032f) * gh).toInt().coerceIn(0, gh - 1)
-        val y1 = ((rim.normY + 0.055f) * gh).toInt().coerceIn(0, gh - 1)
+        val y1 = ((rim.normY + 0.072f) * gh).toInt().coerceIn(0, gh - 1)
 
         var count = 0
         var sumX = 0L

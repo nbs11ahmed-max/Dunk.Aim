@@ -55,7 +55,7 @@ object TrajectorySolver {
         val rawArcLift = (0.122f + dist * 0.34f) *
             recommendedArcHeight.coerceIn(0.45f, 1.45f) *
             settings.gravityScale.coerceIn(0.55f, 1.85f) *
-            learnedProfile.learnedArcScale.coerceIn(0.72f, 1.38f) *
+            learnedProfile.learnedArcScale.coerceIn(0.65f, 1.50f) *
             tiltBoost
 
         // Keep apex safely inside visible playfield (below top HUD bar at ~0.08f)

@@ -160,6 +160,25 @@ class ExampleUnitTest {
         )
         assertEquals(false, trickUpdate.learned)
         assertEquals(beforeTrickArc, calibrator.currentProfile.learnedArcScale, 0.0001f)
+
+        // Fast 2-sample close shot with observed flightDurationMs adapts both arc and band power
+        val quickTwoSamples = listOf(
+            NormalizedPoint(0.45f, (baselineApexY - 0.05f).coerceAtLeast(0.09f)),
+            NormalizedPoint(0.68f, 0.41f)
+        )
+        val quickUpdate = calibrator.learnFromHumanShot(
+            startBall = startBall,
+            targetHoop = targetHoop,
+            hoopAngleDeg = 0f,
+            recommendedArcHeight = 0.88f,
+            humanSamples = quickTwoSamples,
+            settings = settings,
+            aspectRatio = 9f / 16f,
+            flightDurationMs = 740L
+        )
+        assertTrue(quickUpdate.learned)
+        assertEquals(2, quickUpdate.updatedProfile.humanShotsLearned)
+        assertTrue(quickUpdate.updatedProfile.midPowerScale != 1.0f)
     }
 
     @Test

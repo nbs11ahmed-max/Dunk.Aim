@@ -193,9 +193,10 @@ class ShotFeedbackCalibrator {
     }
 
     /**
-     * Offline Learning from Human Play: inspects a ball trajectory that actually SCORED when thrown
-     * manually by the player, extracts the peak arc height ratio relative to baseline physics,
-     * and smoothly adapts learnedArcScale for all future manual guides & auto-throws.
+     * Learning from Human Play (works Offline, Hybrid, and Online):
+     * Inspects a ball trajectory that actually SCORED when thrown manually by the player,
+     * extracts both the player's winning peak arc height AND horizontal/flight-time power bias
+     * relative to baseline physics, and adapts learnedArcScale + distance-band power persistently.
      */
     fun learnFromHumanShot(
         startBall: NormalizedPoint,
@@ -204,9 +205,10 @@ class ShotFeedbackCalibrator {
         recommendedArcHeight: Float,
         humanSamples: List<NormalizedPoint>,
         settings: OverlaySettings,
-        aspectRatio: Float
+        aspectRatio: Float,
+        flightDurationMs: Long = 0L
     ): HumanLearningUpdate {
-        if (humanSamples.size < 3) {
+        if (humanSamples.size < 2) {
             return HumanLearningUpdate(
                 learned = false,
                 updatedProfile = currentProfile,
@@ -214,7 +216,7 @@ class ShotFeedbackCalibrator {
             )
         }
 
-        // Reject wild multi-wall trick bounces (x touching screen margins repeatedly)
+        // Reject wild multi-wall trick bounces (x touching screen margins)
         val touchedExtremeWall = humanSamples.any { it.x <= 0.045f || it.x >= 0.955f }
         if (touchedExtremeWall) {
             return HumanLearningUpdate(
@@ -239,18 +241,38 @@ class ShotFeedbackCalibrator {
         val observedRise = (startBall.y - observedMinY).coerceAtLeast(0.03f)
         val baselineRise = (startBall.y - baseline.apexPoint.y).coerceAtLeast(0.03f)
 
-        val arcRatio = (observedRise / baselineRise).coerceIn(0.72f, 1.38f)
-        val blendedArc = (currentProfile.learnedArcScale * 0.72f + arcRatio * 0.28f)
-            .coerceIn(0.72f, 1.38f)
+        val arcRatio = (observedRise / baselineRise).coerceIn(0.65f, 1.50f)
+        // Faster adaptation on the first 12 learned shots so improvement is felt right away
+        val blendAlpha = if (currentProfile.humanShotsLearned < 12) 0.42f else 0.25f
+        val blendedArc = (currentProfile.learnedArcScale * (1f - blendAlpha) + arcRatio * blendAlpha)
+            .coerceIn(0.65f, 1.50f)
 
-        currentProfile = currentProfile.copy(
+        val isoDx = (targetHoop.x - startBall.x) * aspectRatio.coerceIn(0.35f, 2.5f)
+        val isoDy = targetHoop.y - startBall.y
+        val isoDist = sqrt(isoDx * isoDx + isoDy * isoDy).coerceAtLeast(0.05f)
+
+        // If we observed clean flight duration (0.45s..1.45s), nudge matching distance-band power slightly
+        // toward stabilizing around the player's natural tempo (softly nudged toward clean center)
+        val existingBandPower = currentProfile.powerForDistance(isoDist)
+        val adjustedBandPower = if (flightDurationMs in 450L..1450L) {
+            val expectedDurationSec = (0.58f + isoDist * 0.56f) * sqrt(arcRatio)
+            val observedSec = flightDurationMs / 1000f
+            val tempoRatio = (expectedDurationSec / observedSec).coerceIn(0.86f, 1.16f)
+            (existingBandPower * 0.85f + (existingBandPower * tempoRatio) * 0.15f)
+                .coerceIn(0.68f, 1.42f)
+        } else {
+            existingBandPower
+        }
+
+        currentProfile = withBandPower(isoDist, adjustedBandPower).copy(
             learnedArcScale = blendedArc,
             humanShotsLearned = currentProfile.humanShotsLearned + 1
         )
+        lastAdjustmentBandPower = currentProfile.powerForDistance(isoDist)
         return HumanLearningUpdate(
             learned = true,
             updatedProfile = currentProfile,
-            noteAr = "تعلّم من رميتك 🎓 (#${currentProfile.humanShotsLearned}) • القوس ${String.format("%.2f", blendedArc)}x"
+            noteAr = "تعلّم من رميتك 🎓 (#${currentProfile.humanShotsLearned}) • قوس ${String.format("%.2f", blendedArc)}x"
         )
     }
 

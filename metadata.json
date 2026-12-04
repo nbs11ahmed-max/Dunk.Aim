@@ -1,5 +1,5 @@
 {
-  "name": "DunkGuide",
+  "name": "DunkAim",
   "description": "مساعد ذكي فوق التطبيقات يرسم مسار التصويب الشفاف فوق لعبة Dunk Shot باستخدام تحليل الشاشة بالذكاء الاصطناعي.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]

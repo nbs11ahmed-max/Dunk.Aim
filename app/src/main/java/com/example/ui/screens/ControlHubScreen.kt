@@ -459,11 +459,11 @@ fun ControlHubScreen(
                                     )
                                     Column {
                                         Text(
-                                            text = "التعلّم من لعبي (أوفلاين 🎓)",
+                                            text = "التعلّم من لعبي (أوفلاين + أونلاين 🎓)",
                                             style = MaterialTheme.typography.titleMedium
                                         )
                                         Text(
-                                            text = "العب بنفسك وسيحلل التطبيق قوسك الناجح ويحفظ أسلوبك لتتحسن الرميات التلقائية كل مرة",
+                                            text = "العب بطريقتك أوفلاين أو أونلاين وسيحلل التطبيق قوسك وسرعة رميك ليقلد أسلوبك بدقة",
                                             style = MaterialTheme.typography.bodyMedium,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )

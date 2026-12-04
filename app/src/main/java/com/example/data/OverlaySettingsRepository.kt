@@ -71,7 +71,7 @@ class OverlaySettingsRepository(private val context: Context) {
             nearPowerScale = (prefs[Keys.LEARNED_NEAR_POWER] ?: 1.0f).coerceIn(0.68f, 1.42f),
             midPowerScale = (prefs[Keys.LEARNED_MID_POWER] ?: 1.0f).coerceIn(0.68f, 1.42f),
             farPowerScale = (prefs[Keys.LEARNED_FAR_POWER] ?: 1.0f).coerceIn(0.68f, 1.42f),
-            learnedArcScale = (prefs[Keys.LEARNED_ARC_SCALE] ?: 1.0f).coerceIn(0.72f, 1.38f),
+            learnedArcScale = (prefs[Keys.LEARNED_ARC_SCALE] ?: 1.0f).coerceIn(0.65f, 1.50f),
             totalAutoScores = prefs[Keys.TOTAL_AUTO_SCORES] ?: 0,
             totalAutoCorrections = prefs[Keys.TOTAL_AUTO_CORRECTIONS] ?: 0,
             humanShotsLearned = prefs[Keys.HUMAN_SHOTS_LEARNED] ?: 0
@@ -149,7 +149,7 @@ class OverlaySettingsRepository(private val context: Context) {
             prefs[Keys.LEARNED_NEAR_POWER] = profile.nearPowerScale.coerceIn(0.68f, 1.42f)
             prefs[Keys.LEARNED_MID_POWER] = profile.midPowerScale.coerceIn(0.68f, 1.42f)
             prefs[Keys.LEARNED_FAR_POWER] = profile.farPowerScale.coerceIn(0.68f, 1.42f)
-            prefs[Keys.LEARNED_ARC_SCALE] = profile.learnedArcScale.coerceIn(0.72f, 1.38f)
+            prefs[Keys.LEARNED_ARC_SCALE] = profile.learnedArcScale.coerceIn(0.65f, 1.50f)
             prefs[Keys.TOTAL_AUTO_SCORES] = profile.totalAutoScores.coerceAtLeast(0)
             prefs[Keys.TOTAL_AUTO_CORRECTIONS] = profile.totalAutoCorrections.coerceAtLeast(0)
             prefs[Keys.HUMAN_SHOTS_LEARNED] = profile.humanShotsLearned.coerceAtLeast(0)
