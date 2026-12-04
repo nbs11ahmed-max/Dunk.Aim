@@ -87,7 +87,13 @@ class ExampleUnitTest {
         val nearHoop = NormalizedPoint(0.62f, 0.50f) // near band (< 0.36 isoDist)
 
         calibrator.onShotDispatched(nearBall, nearHoop, nowMs = 1000L, aspectRatio = 9f / 16f)
-        // Ball flew short of nearHoop.x then dropped fast downward toward bottom of screen
+        // Ball settling inside targetHoop must NEVER trigger rapid downward fall even with downward dy
+        calibrator.recordFlightSample(NormalizedPoint(0.60f, 0.48f))
+        calibrator.recordFlightSample(NormalizedPoint(0.61f, 0.53f))
+        assertEquals(false, calibrator.isRapidDownwardFall())
+
+        // Reset samples and simulate ball falling short outside target hoop toward bottom
+        calibrator.onShotDispatched(nearBall, nearHoop, nowMs = 1200L, aspectRatio = 9f / 16f)
         calibrator.recordFlightSample(NormalizedPoint(0.46f, 0.44f))
         calibrator.recordFlightSample(NormalizedPoint(0.52f, 0.62f))
         calibrator.recordFlightSample(NormalizedPoint(0.54f, 0.83f))
@@ -141,7 +147,7 @@ class ExampleUnitTest {
         assertEquals(1, learnUpdate.updatedProfile.humanShotsLearned)
         assertTrue(learnUpdate.updatedProfile.learnedArcScale > 1.02f)
 
-        // Side-wall trick shot must be ignored so it doesn't skew normal arc calibration
+        // Side-wall trick shot tracks wall-bank mastery without corrupting open-shot learnedArcScale
         val beforeTrickArc = calibrator.currentProfile.learnedArcScale
         val wallTrick = listOf(
             NormalizedPoint(0.12f, 0.50f),
@@ -153,15 +159,17 @@ class ExampleUnitTest {
             startBall = startBall,
             targetHoop = targetHoop,
             hoopAngleDeg = 0f,
-            recommendedArcHeight = 0.88f,
+            recommendedArcHeight = 1.22f,
             humanSamples = wallTrick,
             settings = settings,
             aspectRatio = 9f / 16f
         )
-        assertEquals(false, trickUpdate.learned)
+        assertTrue(trickUpdate.learned)
         assertEquals(beforeTrickArc, calibrator.currentProfile.learnedArcScale, 0.0001f)
+        assertEquals(1, calibrator.currentProfile.bankShotsObserved)
+        assertTrue(calibrator.currentProfile.preferBankOnBlockedHoop)
 
-        // Fast 2-sample close shot with observed flightDurationMs adapts both arc and band power
+        // Clean 2-sample human shot learns arc cleanly while keeping midPowerScale untouched
         val quickTwoSamples = listOf(
             NormalizedPoint(0.45f, (baselineApexY - 0.05f).coerceAtLeast(0.09f)),
             NormalizedPoint(0.68f, 0.41f)
@@ -173,12 +181,53 @@ class ExampleUnitTest {
             recommendedArcHeight = 0.88f,
             humanSamples = quickTwoSamples,
             settings = settings,
-            aspectRatio = 9f / 16f,
-            flightDurationMs = 740L
+            aspectRatio = 9f / 16f
         )
         assertTrue(quickUpdate.learned)
-        assertEquals(2, quickUpdate.updatedProfile.humanShotsLearned)
-        assertTrue(quickUpdate.updatedProfile.midPowerScale != 1.0f)
+        assertEquals(3, quickUpdate.updatedProfile.humanShotsLearned)
+        assertEquals(1.0f, quickUpdate.updatedProfile.midPowerScale, 0.001f)
+    }
+
+    @Test
+    fun trajectorySolver_and_videoLearningBatch_adaptHardAnglesAndWallBanks() {
+        val calibrator = ShotFeedbackCalibrator()
+        val updated = calibrator.applyVideoLearningBatch(
+            normalArcRatios = listOf(1.04f, 1.06f),
+            hardAngleArcRatios = listOf(1.22f, 1.26f),
+            nearPowerFactors = listOf(1.05f),
+            midPowerFactors = listOf(0.96f),
+            farPowerFactors = listOf(1.04f),
+            bankShotsCount = 2,
+            totalScoredShots = 6,
+            aiArcScale = 1.05f,
+            aiHardAngleArcScale = 1.24f,
+            aiNearPowerAdjust = 1.04f,
+            aiMidPowerAdjust = 0.97f,
+            aiFarPowerAdjust = 1.05f,
+            aiPreferBankOnBlocked = true,
+            summaryAr = "أسلوب قوس مرتفع للزوايا الصعبة مع ارتداد جدار متقن"
+        )
+        assertTrue(updated.hardAngleArcScale > 1.10f)
+        assertTrue(updated.preferBankOnBlockedHoop)
+        assertEquals(2, updated.bankShotsObserved)
+        assertEquals(6, updated.videoShotsLearned)
+
+        // Blocked hoop with preferBankOnBlockedHoop enabled should bank off the right wall cleanly into the hoop
+        val ball = NormalizedPoint(0.28f, 0.66f)
+        val blockedHoop = NormalizedPoint(0.72f, 0.44f)
+        val bankSolution = TrajectorySolver.solve(
+            ball = ball,
+            hoop = blockedHoop,
+            hoopAngleDeg = -10f,
+            settings = OverlaySettings(),
+            recommendedArcHeight = 1.22f,
+            aspectRatio = 9f / 16f,
+            sampleCount = 36,
+            learnedProfile = updated
+        )
+        // Trajectory reaches the right wall (> 0.90f) before folding back into blockedHoop.x (~0.72f)
+        assertTrue(bankSolution.points.maxOf { it.x } >= 0.90f)
+        assertEquals(blockedHoop.x, bankSolution.points.last().x, 0.04f)
     }
 
     @Test

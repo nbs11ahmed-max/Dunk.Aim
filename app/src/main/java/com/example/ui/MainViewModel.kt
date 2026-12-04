@@ -9,6 +9,8 @@ import android.os.Build
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.ai.GameplayVideoLearner
+import com.example.ai.VideoLearningResult
 import com.example.ai.VisionAimAnalyzer
 import com.example.data.OverlayRuntimeSnapshot
 import com.example.data.OverlayRuntimeState
@@ -45,10 +47,25 @@ sealed interface ScreenshotAnalysisUiState {
     ) : ScreenshotAnalysisUiState
 }
 
+sealed interface VideoLearningUiState {
+    data object Idle : VideoLearningUiState
+    data class Analyzing(
+        val progress: Float,
+        val stageLabel: String
+    ) : VideoLearningUiState
+    data class Success(
+        val result: VideoLearningResult
+    ) : VideoLearningUiState
+    data class Error(
+        val message: String
+    ) : VideoLearningUiState
+}
+
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val settingsRepository = OverlaySettingsRepository(application.applicationContext)
     private val visionAnalyzer = VisionAimAnalyzer()
+    private val videoLearner = GameplayVideoLearner(application.applicationContext, visionAnalyzer)
 
     val settings: StateFlow<OverlaySettings> = settingsRepository.settingsFlow
         .stateIn(
@@ -69,6 +86,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _screenshotState = MutableStateFlow<ScreenshotAnalysisUiState>(ScreenshotAnalysisUiState.Idle)
     val screenshotState: StateFlow<ScreenshotAnalysisUiState> = _screenshotState.asStateFlow()
+
+    private val _videoLearningState = MutableStateFlow<VideoLearningUiState>(VideoLearningUiState.Idle)
+    val videoLearningState: StateFlow<VideoLearningUiState> = _videoLearningState.asStateFlow()
 
     fun updateGravityScale(value: Float) {
         viewModelScope.launch { settingsRepository.updateGravityScale(value) }
@@ -135,10 +155,53 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { settingsRepository.updateShowLandingReticle(show) }
     }
 
+    fun updatePreferBankOnBlockedHoop(preferBank: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.updatePreferBankOnBlockedHoop(preferBank)
+            OverlayRuntimeState.updateLearnedProfile(
+                learnedProfile.value.copy(preferBankOnBlockedHoop = preferBank)
+            )
+        }
+    }
+
+    fun analyzeGameplayVideo(uri: Uri) {
+        if (_videoLearningState.value is VideoLearningUiState.Analyzing) return
+        viewModelScope.launch {
+            _videoLearningState.value = VideoLearningUiState.Analyzing(
+                progress = 0.03f,
+                stageLabel = "جاري فتح ملف الفيديو..."
+            )
+            try {
+                val result = videoLearner.analyzeVideo(
+                    uri = uri,
+                    settings = settings.value,
+                    currentProfile = learnedProfile.value,
+                    onProgress = { progress, stageLabel ->
+                        _videoLearningState.value = VideoLearningUiState.Analyzing(progress, stageLabel)
+                    }
+                )
+                settingsRepository.saveLearnedProfile(result.updatedProfile)
+                OverlayRuntimeState.updateLearnedProfile(
+                    profile = result.updatedProfile,
+                    note = "تم التعلّم من الفيديو 🎬: ${result.shotsExtracted} رمية"
+                )
+                _videoLearningState.value = VideoLearningUiState.Success(result)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Gameplay video learning failed", e)
+                _videoLearningState.value = VideoLearningUiState.Error(
+                    e.localizedMessage ?: "تعذر تحليل ملف الفيديو."
+                )
+            }
+        }
+    }
+
     fun resetLearnedProfile() {
         viewModelScope.launch {
             settingsRepository.resetLearnedProfile()
             OverlayRuntimeState.updateLearnedProfile(LearnedCalibrationProfile())
+            _videoLearningState.value = VideoLearningUiState.Idle
         }
     }
 

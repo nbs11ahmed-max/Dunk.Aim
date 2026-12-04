@@ -31,11 +31,11 @@ data class HumanLearningUpdate(
 )
 
 /**
- * Persistent closed-loop shot calibrator and offline human-play learner:
- * 1. Tracks thrown shots in real time—including rapid downward falls off-screen when a shot misses
- *    and triggers Game Over—to diagnose whether the shot was short, long, or rim-bounced.
- * 2. Adjusts near / mid / far distance-band power multipliers and arc clearance persistently.
- * 3. Analyzes successful human shots in Learn Mode to adopt the player's own winning arc height.
+ * Persistent closed-loop shot calibrator and offline/online human-play learner:
+ * 1. Tracks thrown shots safely without mistaking scoring camera pans for misses.
+ * 2. Detects true rapid downward misses outside the target hoop or confirmed Game Over losses,
+ *    diagnoses short vs long vs rim bounce, and adapts near / mid / far power & arc smoothly (±6-7%).
+ * 3. Analyzes verified human scoring parabolas to learn the player's natural arc height cleanly.
  */
 class ShotFeedbackCalibrator {
 
@@ -99,8 +99,9 @@ class ShotFeedbackCalibrator {
     }
 
     /**
-     * Detects when the ball drops fast downward past both hoops toward the bottom of the screen,
-     * which in Dunk Shot immediately precedes the ball disappearing into Game Over.
+     * Detects when the ball has clearly missed the target hoop pocket AND is plummeting rapidly
+     * below the hoops toward the bottom edge of the screen.
+     * Guards against false positives while a scoring ball settles inside the target net.
      */
     fun isRapidDownwardFall(): Boolean {
         val shot = activeShot ?: return false
@@ -108,21 +109,20 @@ class ShotFeedbackCalibrator {
         val latest = flightSamples.last()
         val prev = flightSamples[flightSamples.size - 2]
         val dy = latest.y - prev.y
-        val lowFloor = max(shot.ball.y, shot.hoop.y) + 0.085f
-        return (latest.y >= lowFloor || latest.y >= 0.80f) && dy > 0.015f
+        val distFromTargetHoop = hypot(
+            (latest.x - shot.hoop.x).toDouble(),
+            (latest.y - shot.hoop.y).toDouble()
+        ).toFloat()
+        val lowFloor = max(shot.ball.y, shot.hoop.y) + 0.135f
+        return distFromTargetHoop >= 0.12f && (latest.y >= lowFloor || latest.y >= 0.85f) && dy > 0.022f
     }
 
     fun resetSession() {
-        // Preserve long-term learned profile; clear only transient in-flight state and current streak
         activeShot = null
         flightSamples.clear()
         consecutiveScores = 0
     }
 
-    /**
-     * Called as soon as the thrown ball drops fast downward and disappears off-screen (Game Over).
-     * Diagnoses short vs long vs rim bounce from pre-fall flight samples and updates the matching band.
-     */
     fun onBallLostFalling(): CalibrationUpdate {
         val shot = activeShot ?: return CalibrationUpdate(
             outcome = ShotOutcome.NONE,
@@ -156,8 +156,6 @@ class ShotFeedbackCalibrator {
 
         val elapsedMs = nowMs - shot.dispatchedAtMs
 
-        // If the ball took > 4.2s to settle (e.g. player restarted manually after a menu screen),
-        // don't falsely treat the new round's ball location as a score.
         if (elapsedMs > 4200L) {
             consecutiveScores = 0
             flightSamples.clear()
@@ -170,7 +168,7 @@ class ShotFeedbackCalibrator {
             )
         }
 
-        // In Dunk Shot, the settled ball shifts cleanly >= 0.068f only when the ball scored & camera panned
+        // In Dunk Shot, settled ball shifts cleanly >= 0.068f only when the shot scored & camera panned
         if (distFromOldBall >= 0.068f) {
             consecutiveScores++
             currentProfile = currentProfile.copy(
@@ -193,10 +191,10 @@ class ShotFeedbackCalibrator {
     }
 
     /**
-     * Learning from Human Play (works Offline, Hybrid, and Online):
-     * Inspects a ball trajectory that actually SCORED when thrown manually by the player,
-     * extracts both the player's winning peak arc height AND horizontal/flight-time power bias
-     * relative to baseline physics, and adapts learnedArcScale + distance-band power persistently.
+     * Learning from Human Play (Offline + Hybrid + Online):
+     * - Clean open shots calibrate learnedArcScale.
+     * - Difficult tilted / backboard-guarded shots calibrate hardAngleArcScale.
+     * - Successful wall-bank shots enable preferBankOnBlockedHoop without skewing normal open arcs.
      */
     fun learnFromHumanShot(
         startBall: NormalizedPoint,
@@ -205,8 +203,7 @@ class ShotFeedbackCalibrator {
         recommendedArcHeight: Float,
         humanSamples: List<NormalizedPoint>,
         settings: OverlaySettings,
-        aspectRatio: Float,
-        flightDurationMs: Long = 0L
+        aspectRatio: Float
     ): HumanLearningUpdate {
         if (humanSamples.size < 2) {
             return HumanLearningUpdate(
@@ -216,13 +213,34 @@ class ShotFeedbackCalibrator {
             )
         }
 
-        // Reject wild multi-wall trick bounces (x touching screen margins)
-        val touchedExtremeWall = humanSamples.any { it.x <= 0.045f || it.x >= 0.955f }
-        if (touchedExtremeWall) {
+        val touchedWall = humanSamples.any { it.x <= 0.055f || it.x >= 0.945f }
+        if (touchedWall) {
+            val newBanks = currentProfile.bankShotsObserved + 1
+            val enableBank = recommendedArcHeight >= 1.12f || newBanks >= 2
+            currentProfile = currentProfile.copy(
+                bankShotsObserved = newBanks,
+                preferBankOnBlockedHoop = currentProfile.preferBankOnBlockedHoop || enableBank,
+                humanShotsLearned = currentProfile.humanShotsLearned + 1
+            )
+            return HumanLearningUpdate(
+                learned = true,
+                updatedProfile = currentProfile,
+                noteAr = if (currentProfile.preferBankOnBlockedHoop) {
+                    "تم تعلّم رمية الجدار 🧱 (مفعّل للسلات المغلقة)"
+                } else {
+                    "رصد ارتداد جدار ناجح 🧱 (#$newBanks)"
+                }
+            )
+        }
+
+        val observedMinY = minOf(startBall.y, humanSamples.minOf { it.y })
+        val observedRise = (startBall.y - observedMinY).coerceAtLeast(0.03f)
+        // Require a genuine upward arc above startBall before adjusting arc geometry
+        if (observedRise < 0.055f) {
             return HumanLearningUpdate(
                 learned = false,
                 updatedProfile = currentProfile,
-                noteAr = "رمية ارتداد جانبي — لن تغيّر القوس الأساسي"
+                noteAr = "مسار مسطح جداً — لم يُعدّل القوس"
             )
         }
 
@@ -234,46 +252,124 @@ class ShotFeedbackCalibrator {
             recommendedArcHeight = recommendedArcHeight,
             aspectRatio = aspectRatio,
             sampleCount = 24,
-            learnedProfile = LearnedCalibrationProfile() // uncalibrated baseline
+            learnedProfile = LearnedCalibrationProfile()
         )
-
-        val observedMinY = minOf(startBall.y, humanSamples.minOf { it.y })
-        val observedRise = (startBall.y - observedMinY).coerceAtLeast(0.03f)
         val baselineRise = (startBall.y - baseline.apexPoint.y).coerceAtLeast(0.03f)
+        val arcRatio = (observedRise / baselineRise).coerceIn(0.72f, 1.40f)
+        val isHardShot = abs(hoopAngleDeg) >= 10f || recommendedArcHeight >= 1.08f
+        val blendAlpha = if (currentProfile.humanShotsLearned < 10) 0.34f else 0.22f
 
-        val arcRatio = (observedRise / baselineRise).coerceIn(0.65f, 1.50f)
-        // Faster adaptation on the first 12 learned shots so improvement is felt right away
-        val blendAlpha = if (currentProfile.humanShotsLearned < 12) 0.42f else 0.25f
-        val blendedArc = (currentProfile.learnedArcScale * (1f - blendAlpha) + arcRatio * blendAlpha)
-            .coerceIn(0.65f, 1.50f)
-
-        val isoDx = (targetHoop.x - startBall.x) * aspectRatio.coerceIn(0.35f, 2.5f)
-        val isoDy = targetHoop.y - startBall.y
-        val isoDist = sqrt(isoDx * isoDx + isoDy * isoDy).coerceAtLeast(0.05f)
-
-        // If we observed clean flight duration (0.45s..1.45s), nudge matching distance-band power slightly
-        // toward stabilizing around the player's natural tempo (softly nudged toward clean center)
-        val existingBandPower = currentProfile.powerForDistance(isoDist)
-        val adjustedBandPower = if (flightDurationMs in 450L..1450L) {
-            val expectedDurationSec = (0.58f + isoDist * 0.56f) * sqrt(arcRatio)
-            val observedSec = flightDurationMs / 1000f
-            val tempoRatio = (expectedDurationSec / observedSec).coerceIn(0.86f, 1.16f)
-            (existingBandPower * 0.85f + (existingBandPower * tempoRatio) * 0.15f)
-                .coerceIn(0.68f, 1.42f)
+        currentProfile = if (isHardShot) {
+            val blendedHard = (currentProfile.hardAngleArcScale * (1f - blendAlpha) + arcRatio * blendAlpha)
+                .coerceIn(0.75f, 1.45f)
+            currentProfile.copy(
+                hardAngleArcScale = blendedHard,
+                humanShotsLearned = currentProfile.humanShotsLearned + 1
+            )
         } else {
-            existingBandPower
+            val blendedArc = (currentProfile.learnedArcScale * (1f - blendAlpha) + arcRatio * blendAlpha)
+                .coerceIn(0.70f, 1.42f)
+            currentProfile.copy(
+                learnedArcScale = blendedArc,
+                humanShotsLearned = currentProfile.humanShotsLearned + 1
+            )
         }
 
-        currentProfile = withBandPower(isoDist, adjustedBandPower).copy(
-            learnedArcScale = blendedArc,
-            humanShotsLearned = currentProfile.humanShotsLearned + 1
-        )
-        lastAdjustmentBandPower = currentProfile.powerForDistance(isoDist)
         return HumanLearningUpdate(
             learned = true,
             updatedProfile = currentProfile,
-            noteAr = "تعلّم من رميتك 🎓 (#${currentProfile.humanShotsLearned}) • قوس ${String.format("%.2f", blendedArc)}x"
+            noteAr = if (isHardShot) {
+                "تعلّم زاوية صعبة 🎯 (#${currentProfile.humanShotsLearned}) • ${String.format("%.2f", currentProfile.hardAngleArcScale)}x"
+            } else {
+                "تعلّم من رميتك 🎓 (#${currentProfile.humanShotsLearned}) • قوس ${String.format("%.2f", currentProfile.learnedArcScale)}x"
+            }
         )
+    }
+
+    /**
+     * Merges frame-accurate physics extracted from a gameplay video together with optional
+     * Gemini multimodal coaching adjustments into the persistent LearnedCalibrationProfile.
+     */
+    fun applyVideoLearningBatch(
+        normalArcRatios: List<Float>,
+        hardAngleArcRatios: List<Float>,
+        nearPowerFactors: List<Float>,
+        midPowerFactors: List<Float>,
+        farPowerFactors: List<Float>,
+        bankShotsCount: Int,
+        totalScoredShots: Int,
+        aiArcScale: Float? = null,
+        aiHardAngleArcScale: Float? = null,
+        aiNearPowerAdjust: Float? = null,
+        aiMidPowerAdjust: Float? = null,
+        aiFarPowerAdjust: Float? = null,
+        aiPreferBankOnBlocked: Boolean? = null,
+        summaryAr: String
+    ): LearnedCalibrationProfile {
+        val cvArc = if (normalArcRatios.isNotEmpty()) {
+            normalArcRatios.average().toFloat().coerceIn(0.72f, 1.38f)
+        } else {
+            currentProfile.learnedArcScale
+        }
+        val targetArc = if (aiArcScale != null && normalArcRatios.isNotEmpty()) {
+            cvArc * 0.65f + aiArcScale.coerceIn(0.75f, 1.38f) * 0.35f
+        } else {
+            aiArcScale?.coerceIn(0.75f, 1.38f) ?: cvArc
+        }
+        val newArc = if (normalArcRatios.isNotEmpty() || aiArcScale != null) {
+            (currentProfile.learnedArcScale * 0.40f + targetArc * 0.60f).coerceIn(0.70f, 1.42f)
+        } else {
+            currentProfile.learnedArcScale
+        }
+
+        val cvHardArc = if (hardAngleArcRatios.isNotEmpty()) {
+            hardAngleArcRatios.average().toFloat().coerceIn(0.80f, 1.44f)
+        } else {
+            currentProfile.hardAngleArcScale
+        }
+        val targetHardArc = if (aiHardAngleArcScale != null && hardAngleArcRatios.isNotEmpty()) {
+            cvHardArc * 0.60f + aiHardAngleArcScale.coerceIn(0.80f, 1.44f) * 0.40f
+        } else {
+            aiHardAngleArcScale?.coerceIn(0.80f, 1.44f) ?: cvHardArc
+        }
+        val newHardArc = if (hardAngleArcRatios.isNotEmpty() || aiHardAngleArcScale != null) {
+            (currentProfile.hardAngleArcScale * 0.35f + targetHardArc * 0.65f).coerceIn(0.75f, 1.45f)
+        } else {
+            currentProfile.hardAngleArcScale
+        }
+
+        fun mergePower(current: Float, cvSamples: List<Float>, aiAdjust: Float?): Float {
+            val cvFactor = if (cvSamples.isNotEmpty()) cvSamples.average().toFloat().coerceIn(0.84f, 1.18f) else 1.0f
+            val aiFactor = aiAdjust?.coerceIn(0.85f, 1.18f) ?: 1.0f
+            val combinedFactor = when {
+                cvSamples.isNotEmpty() && aiAdjust != null -> cvFactor * 0.60f + aiFactor * 0.40f
+                cvSamples.isNotEmpty() -> cvFactor
+                aiAdjust != null -> aiFactor
+                else -> 1.0f
+            }
+            return (current * combinedFactor).coerceIn(0.72f, 1.38f)
+        }
+
+        val newNear = mergePower(currentProfile.nearPowerScale, nearPowerFactors, aiNearPowerAdjust)
+        val newMid = mergePower(currentProfile.midPowerScale, midPowerFactors, aiMidPowerAdjust)
+        val newFar = mergePower(currentProfile.farPowerScale, farPowerFactors, aiFarPowerAdjust)
+
+        val totalBanks = currentProfile.bankShotsObserved + bankShotsCount.coerceAtLeast(0)
+        val enableBank = (aiPreferBankOnBlocked == true) || bankShotsCount >= 1 || totalBanks >= 2
+
+        currentProfile = currentProfile.copy(
+            nearPowerScale = newNear,
+            midPowerScale = newMid,
+            farPowerScale = newFar,
+            learnedArcScale = newArc,
+            hardAngleArcScale = newHardArc,
+            preferBankOnBlockedHoop = currentProfile.preferBankOnBlockedHoop || enableBank,
+            bankShotsObserved = totalBanks,
+            videoShotsLearned = currentProfile.videoShotsLearned + totalScoredShots.coerceAtLeast(0),
+            humanShotsLearned = currentProfile.humanShotsLearned + totalScoredShots.coerceAtLeast(0),
+            lastVideoSummaryAr = summaryAr
+        )
+        return currentProfile
     }
 
     private fun applyMissDiagnostics(
@@ -291,46 +387,43 @@ class ShotFeedbackCalibrator {
                 (sample.x - shot.ball.x) / dxTarget
             }
             val overshotSide = flightSamples.any { sample ->
-                if (goingRight) sample.x > shot.hoop.x + 0.035f
-                else sample.x < shot.hoop.x - 0.035f
+                if (goingRight) sample.x > shot.hoop.x + 0.045f
+                else sample.x < shot.hoop.x - 0.045f
             }
 
-            if (overshotSide || maxProgress > 1.10f) {
+            if (overshotSide || maxProgress > 1.14f) {
                 outcome = ShotOutcome.MISSED_LONG
-                powerFactor = 0.92f
-            } else if (maxProgress < 0.90f) {
+                powerFactor = 0.93f
+            } else if (maxProgress < 0.88f) {
                 outcome = ShotOutcome.MISSED_SHORT
-                powerFactor = 1.09f
+                powerFactor = 1.07f
             } else {
-                // Reached rim horizontal zone (~0.90..1.10) then bounced off and dropped!
+                // Reached rim zone (0.88..1.14) and bounced out
                 outcome = ShotOutcome.MISSED_RIM_BOUNCE
                 val minYReached = flightSamples.minOf { it.y }
                 if (minYReached > shot.expectedApexY + 0.035f) {
-                    // Too flat into front rim -> lift arc and slight power boost
-                    arcFactor = 1.06f
-                    powerFactor = 1.03f
+                    arcFactor = 1.05f
+                    powerFactor = 1.02f
                 } else {
-                    // Struck back rim slightly hard -> trim power gently
-                    powerFactor = 0.96f
+                    powerFactor = 0.97f
                 }
             }
         } else if (flightSamples.isNotEmpty()) {
             val minYReached = flightSamples.minOf { it.y }
-            if (minYReached > shot.hoop.y + 0.02f) {
+            if (minYReached > shot.hoop.y + 0.025f) {
                 outcome = ShotOutcome.MISSED_SHORT
-                powerFactor = 1.09f
+                powerFactor = 1.07f
             } else if (preferFallFallback) {
                 outcome = ShotOutcome.MISSED_FALL_LOST
-                powerFactor = 1.06f
+                powerFactor = 1.05f
             }
         } else if (preferFallFallback) {
-            // Disappeared immediately before flight samples caught up -> usually short/steep
             outcome = ShotOutcome.MISSED_FALL_LOST
-            powerFactor = 1.06f
+            powerFactor = 1.05f
         }
 
         val updatedBandPower = updateBandPower(shot.isoDist, powerFactor)
-        val updatedArc = (currentProfile.learnedArcScale * arcFactor).coerceIn(0.72f, 1.38f)
+        val updatedArc = (currentProfile.learnedArcScale * arcFactor).coerceIn(0.70f, 1.42f)
 
         if (powerFactor != 1.0f || arcFactor != 1.0f) {
             currentProfile = withBandPower(shot.isoDist, updatedBandPower).copy(
@@ -361,7 +454,7 @@ class ShotFeedbackCalibrator {
 
     private fun updateBandPower(isoDist: Float, factor: Float): Float {
         val prev = currentProfile.powerForDistance(isoDist)
-        return (prev * factor).coerceIn(0.68f, 1.42f)
+        return (prev * factor).coerceIn(0.72f, 1.38f)
     }
 
     private fun withBandPower(isoDist: Float, newValue: Float): LearnedCalibrationProfile = when {

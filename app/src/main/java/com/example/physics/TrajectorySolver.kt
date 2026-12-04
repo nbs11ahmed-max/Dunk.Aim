@@ -52,10 +52,11 @@ object TrajectorySolver {
         val tiltBoost = if (tiltsAwayFromBall) 1.16f else 1.0f
 
         // Steep clean-swish arc clearance: combines geometric context, user setting, and learned player arc style
+        val effectiveArcScale = learnedProfile.arcForShot(hoopAngleDeg, recommendedArcHeight)
         val rawArcLift = (0.122f + dist * 0.34f) *
             recommendedArcHeight.coerceIn(0.45f, 1.45f) *
             settings.gravityScale.coerceIn(0.55f, 1.85f) *
-            learnedProfile.learnedArcScale.coerceIn(0.65f, 1.50f) *
+            effectiveArcScale *
             tiltBoost
 
         // Keep apex safely inside visible playfield (below top HUD bar at ~0.08f)
@@ -71,8 +72,33 @@ object TrajectorySolver {
         val tDown = sqrt(2f * drop / g)
         val totalTime = (tUp + tDown).coerceAtLeast(0.08f)
 
+        // If target hoop has a near-side backboard blocking direct flight AND player learned/enabled wall-banking:
+        // mirror entry target across the opposite side wall so the ball banks cleanly into the open mouth!
+        val isBlockedByBackboard = recommendedArcHeight >= 1.18f && abs(entryX - clampedBallX) >= 0.16f
+        val useWallBank = learnedProfile.preferBankOnBlockedHoop && isBlockedByBackboard
+
         val vy0 = -sqrt(2f * g * rise)
-        val vx0 = dx / totalTime
+        val vx0: Float
+        val bankWallIsoX: Float
+        val bankRightWall: Boolean
+
+        if (useWallBank) {
+            // If hoop is right of ball (backboard blocks left side), bounce off right wall (0.965f) and vice-versa
+            bankRightWall = entryX > clampedBallX
+            val wallNormX = if (bankRightWall) 0.965f else 0.035f
+            bankWallIsoX = wallNormX * safeAspect
+            val wallRestitution = 0.90f
+            val virtualHx = if (bankRightWall) {
+                bankWallIsoX + (bankWallIsoX - hx) / wallRestitution
+            } else {
+                bankWallIsoX - (hx - bankWallIsoX) / wallRestitution
+            }
+            vx0 = (virtualHx - bx) / totalTime
+        } else {
+            bankRightWall = false
+            bankWallIsoX = 0f
+            vx0 = dx / totalTime
+        }
 
         val points = ArrayList<NormalizedPoint>(sampleCount + 1)
         var peakPoint = NormalizedPoint(clampedBallX, clampedBallY)
@@ -80,7 +106,14 @@ object TrajectorySolver {
 
         for (i in 0..sampleCount) {
             val t = totalTime * (i.toFloat() / sampleCount.toFloat())
-            val px = bx + vx0 * t
+            var px = bx + vx0 * t
+            if (useWallBank) {
+                if (bankRightWall && px > bankWallIsoX) {
+                    px = bankWallIsoX - (px - bankWallIsoX) * 0.90f
+                } else if (!bankRightWall && px < bankWallIsoX) {
+                    px = bankWallIsoX + (bankWallIsoX - px) * 0.90f
+                }
+            }
             val py = by + vy0 * t + 0.5f * g * t * t
             val normPt = NormalizedPoint(
                 x = (px / safeAspect).coerceIn(0.01f, 0.99f),

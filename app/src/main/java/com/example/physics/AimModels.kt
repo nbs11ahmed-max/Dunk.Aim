@@ -55,6 +55,11 @@ data class LearnedCalibrationProfile(
     val midPowerScale: Float = 1.0f,
     val farPowerScale: Float = 1.0f,
     val learnedArcScale: Float = 1.0f,
+    val hardAngleArcScale: Float = 1.0f,
+    val preferBankOnBlockedHoop: Boolean = false,
+    val bankShotsObserved: Int = 0,
+    val videoShotsLearned: Int = 0,
+    val lastVideoSummaryAr: String = "",
     val totalAutoScores: Int = 0,
     val totalAutoCorrections: Int = 0,
     val humanShotsLearned: Int = 0
@@ -64,6 +69,15 @@ data class LearnedCalibrationProfile(
         isoDist <= 0.54f -> midPowerScale
         else -> farPowerScale
     }.coerceIn(0.68f, 1.42f)
+
+    fun arcForShot(hoopAngleDeg: Float, recommendedArcHeight: Float): Float {
+        val isHardShot = kotlin.math.abs(hoopAngleDeg) >= 10f || recommendedArcHeight >= 1.08f
+        return if (isHardShot) {
+            (learnedArcScale * 0.35f + hardAngleArcScale * 0.65f).coerceIn(0.70f, 1.50f)
+        } else {
+            learnedArcScale.coerceIn(0.65f, 1.50f)
+        }
+    }
 
     fun averagePowerScale(): Float =
         ((nearPowerScale + midPowerScale + farPowerScale) / 3f).coerceIn(0.68f, 1.42f)

@@ -82,6 +82,7 @@ fun CalibrationLabScreen(
     onDetectionModeChange: (DetectionEngineMode) -> Unit,
     onShowPullBackChange: (Boolean) -> Unit,
     onShowReticleChange: (Boolean) -> Unit,
+    onPreferBankChange: (Boolean) -> Unit,
     onResetLearnedProfile: () -> Unit,
     onResetDefaults: () -> Unit,
     onBackToHome: () -> Unit,
@@ -366,14 +367,19 @@ fun CalibrationLabScreen(
                         color = CyberCyan
                     )
                     Text(
-                        text = "قوس اللعب المُتعلَّم: ${String.format("%.2f", learnedProfile.learnedArcScale)}x  •  قوة القريب: ${String.format("%.2f", learnedProfile.nearPowerScale)}x  •  المتوسط: ${String.format("%.2f", learnedProfile.midPowerScale)}x  •  البعيد: ${String.format("%.2f", learnedProfile.farPowerScale)}x",
+                        text = "قوس اللعب: ${String.format("%.2f", learnedProfile.learnedArcScale)}x  •  الزوايا الصعبة: ${String.format("%.2f", learnedProfile.hardAngleArcScale)}x\nقوة القريب: ${String.format("%.2f", learnedProfile.nearPowerScale)}x  •  المتوسط: ${String.format("%.2f", learnedProfile.midPowerScale)}x  •  البعيد: ${String.format("%.2f", learnedProfile.farPowerScale)}x",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "رمياتك الناجحة المتعلَّمة: ${learnedProfile.humanShotsLearned}  •  أهداف التلقائي: ${learnedProfile.totalAutoScores}  •  تصحيحات السقوط: ${learnedProfile.totalAutoCorrections}",
+                        text = "رمياتك: ${learnedProfile.humanShotsLearned} (فيديو: ${learnedProfile.videoShotsLearned})  •  ارتداد جدار: ${learnedProfile.bankShotsObserved}  •  أهداف التلقائي: ${learnedProfile.totalAutoScores}  •  تصحيحات: ${learnedProfile.totalAutoCorrections}",
                         style = MaterialTheme.typography.labelMedium,
                         color = MatrixGreen
+                    )
+                    ToggleRow(
+                        title = "تفعيل ارتداد الجدار عند السلة المغلقة 🧱",
+                        checked = learnedProfile.preferBankOnBlockedHoop,
+                        onCheckedChange = onPreferBankChange
                     )
                     OutlinedButton(
                         onClick = onResetLearnedProfile,

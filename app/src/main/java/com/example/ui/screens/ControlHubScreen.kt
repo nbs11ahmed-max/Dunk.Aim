@@ -59,13 +59,20 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.School
+import androidx.compose.material.icons.filled.VideoFile
+import androidx.compose.material3.LinearProgressIndicator
 import com.example.R
 import com.example.data.OverlayRuntimeSnapshot
 import com.example.physics.DetectionEngineMode
 import com.example.physics.LearnedCalibrationProfile
 import com.example.physics.OverlaySettings
+import com.example.ui.VideoLearningUiState
 import com.example.ui.theme.AlertRose
 import com.example.ui.theme.CourtCard
 import com.example.ui.theme.CourtCardElevated
@@ -85,6 +92,7 @@ fun ControlHubScreen(
     runtimeState: OverlayRuntimeSnapshot,
     settings: OverlaySettings,
     learnedProfile: LearnedCalibrationProfile,
+    videoLearningState: VideoLearningUiState,
     onRequestOverlayPermission: () -> Unit,
     onRequestNotificationPermission: () -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
@@ -95,9 +103,17 @@ fun ControlHubScreen(
     onAutoScanMaxCountChange: (Int) -> Unit,
     onToggleAutoThrow: (Boolean) -> Unit,
     onToggleLearningMode: (Boolean) -> Unit,
+    onVideoPickedForLearning: (Uri) -> Unit,
     onToggleOfflineBeast: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val videoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            onVideoPickedForLearning(uri)
+        }
+    }
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -497,11 +513,113 @@ fun ControlHubScreen(
                                     modifier = Modifier.weight(1f)
                                 )
                                 MemoryStatBadge(
-                                    label = "تصحيحات ذاتية",
-                                    value = "${learnedProfile.totalAutoCorrections}",
+                                    label = "ارتداد الجدار 🧱",
+                                    value = "${learnedProfile.bankShotsObserved}",
                                     accent = NeonOrange,
                                     modifier = Modifier.weight(1f)
                                 )
+                            }
+
+                            FilledTonalButton(
+                                onClick = {
+                                    videoPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                                    )
+                                },
+                                enabled = videoLearningState !is VideoLearningUiState.Analyzing,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("upload_learning_video_button"),
+                                shape = MaterialTheme.shapes.medium
+                            ) {
+                                Icon(Icons.Default.VideoFile, contentDescription = null)
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = if (videoLearningState is VideoLearningUiState.Analyzing) {
+                                        "جاري تحليل الفيديو واستخراج أسلوبك..."
+                                    } else {
+                                        "رفع فيديو لعب للتعلّم الدقيق 🎬"
+                                    },
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                            }
+
+                            when (videoLearningState) {
+                                is VideoLearningUiState.Analyzing -> {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        LinearProgressIndicator(
+                                            progress = { videoLearningState.progress.coerceIn(0f, 1f) },
+                                            color = CyberCyan,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                        Text(
+                                            text = "${videoLearningState.stageLabel} (${(videoLearningState.progress * 100).toInt()}%)",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = CyberCyan
+                                        )
+                                    }
+                                }
+                                is VideoLearningUiState.Success -> {
+                                    val res = videoLearningState.result
+                                    Surface(
+                                        color = MatrixGreen.copy(alpha = 0.12f),
+                                        shape = MaterialTheme.shapes.small,
+                                        border = BorderStroke(1.dp, MatrixGreen.copy(alpha = 0.45f))
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Text(
+                                                text = "تم ترقية التصويب من الفيديو (${res.shotsExtracted} رمية • ${res.framesAnalyzed} إطار)",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MatrixGreen,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Text(
+                                                text = res.summaryAr,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = "القوس: ${String.format("%.2f", res.updatedProfile.learnedArcScale)}x  •  الزوايا الصعبة: ${String.format("%.2f", res.updatedProfile.hardAngleArcScale)}x  •  جدار الحصار: ${if (res.updatedProfile.preferBankOnBlockedHoop) "مفعّل 🧱" else "قوس عالٍ"}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = CyberCyan
+                                            )
+                                        }
+                                    }
+                                }
+                                is VideoLearningUiState.Error -> {
+                                    Surface(
+                                        color = AlertRose.copy(alpha = 0.12f),
+                                        shape = MaterialTheme.shapes.small,
+                                        border = BorderStroke(1.dp, AlertRose.copy(alpha = 0.4f))
+                                    ) {
+                                        Text(
+                                            text = videoLearningState.message,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = AlertRose,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(10.dp)
+                                        )
+                                    }
+                                }
+                                VideoLearningUiState.Idle -> {
+                                    if (learnedProfile.lastVideoSummaryAr.isNotBlank()) {
+                                        Text(
+                                            text = "آخر فيديو: ${learnedProfile.lastVideoSummaryAr}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = CyberCyan
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

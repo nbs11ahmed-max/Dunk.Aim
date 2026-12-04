@@ -78,6 +78,7 @@ fun DunkGuideApp(
     val runtimeState by viewModel.runtimeState.collectAsStateWithLifecycle()
     val isAutoThrowReady by viewModel.isAutoThrowReady.collectAsStateWithLifecycle()
     val screenshotState by viewModel.screenshotState.collectAsStateWithLifecycle()
+    val videoLearningState by viewModel.videoLearningState.collectAsStateWithLifecycle()
 
     var currentTab by rememberSaveable { mutableStateOf(DunkGuideTab.CONTROL) }
 
@@ -166,6 +167,7 @@ fun DunkGuideApp(
                                 runtimeState = runtimeState,
                                 settings = settings,
                                 learnedProfile = learnedProfile,
+                                videoLearningState = videoLearningState,
                                 onRequestOverlayPermission = onRequestOverlayPermission,
                                 onRequestNotificationPermission = onRequestNotificationPermission,
                                 onOpenAccessibilitySettings = onOpenAccessibilitySettings,
@@ -176,6 +178,7 @@ fun DunkGuideApp(
                                 onAutoScanMaxCountChange = viewModel::updateAutoScanMaxCount,
                                 onToggleAutoThrow = viewModel::updateAutoThrowEnabled,
                                 onToggleLearningMode = viewModel::updateLearningModeEnabled,
+                                onVideoPickedForLearning = viewModel::analyzeGameplayVideo,
                                 onToggleOfflineBeast = { offline ->
                                     viewModel.updateDetectionEngineMode(
                                         if (offline) DetectionEngineMode.SHAPE_ONLY else DetectionEngineMode.HYBRID
@@ -196,6 +199,7 @@ fun DunkGuideApp(
                                 onDetectionModeChange = viewModel::updateDetectionEngineMode,
                                 onShowPullBackChange = viewModel::updateShowPullBackGuide,
                                 onShowReticleChange = viewModel::updateShowLandingReticle,
+                                onPreferBankChange = viewModel::updatePreferBankOnBlockedHoop,
                                 onResetLearnedProfile = viewModel::resetLearnedProfile,
                                 onResetDefaults = viewModel::resetDefaults,
                                 onBackToHome = { currentTab = DunkGuideTab.CONTROL }

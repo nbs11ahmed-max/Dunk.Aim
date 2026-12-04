@@ -361,18 +361,18 @@ object DunkShotShapeDetector {
             .maxByOrNull { it.second }
 
         val (ballNormX, ballNormY, usedGrayFallback) = when {
-            // Deep-in-net lock inside gray source hoop (steady 55/45 pocket blend prevents net-thread jitter)
+            // Deep-in-net lock inside gray source hoop (weight actual orange ball center 88% for true physics origin)
             grayWithBall != null && grayWithBall.second.orangeInsideCount >= 2 -> {
                 val (rim, occ) = grayWithBall
-                val bx = (occ.orangeCenterX * 0.55f + rim.normX * 0.45f).coerceIn(0.04f, 0.96f)
-                val by = (occ.orangeCenterY * 0.55f + (rim.normY + 0.008f) * 0.45f).coerceIn(0.08f, 0.92f)
+                val bx = (occ.orangeCenterX * 0.88f + rim.normX * 0.12f).coerceIn(0.04f, 0.96f)
+                val by = (occ.orangeCenterY * 0.88f + (rim.normY + 0.008f) * 0.12f).coerceIn(0.08f, 0.92f)
                 Triple(bx, by, false)
             }
             // Score-0 red source hoop holding deep-in-net ball
             redWithBall != null && redWithBall.second.orangeInsideCount >= 2 -> {
                 val (rim, occ) = redWithBall
-                val bx = (occ.orangeCenterX * 0.55f + rim.normX * 0.45f).coerceIn(0.04f, 0.96f)
-                val by = (occ.orangeCenterY * 0.55f + (rim.normY + 0.008f) * 0.45f).coerceIn(0.08f, 0.92f)
+                val bx = (occ.orangeCenterX * 0.88f + rim.normX * 0.12f).coerceIn(0.04f, 0.96f)
+                val by = (occ.orangeCenterY * 0.88f + (rim.normY + 0.008f) * 0.12f).coerceIn(0.08f, 0.92f)
                 Triple(bx, by, false)
             }
             // Clear orange basketball with rim proximity (or fallback when only ball blob passes)

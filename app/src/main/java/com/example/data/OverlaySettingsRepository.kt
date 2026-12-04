@@ -42,9 +42,19 @@ class OverlaySettingsRepository(private val context: Context) {
         val LEARNED_MID_POWER = floatPreferencesKey("learned_mid_power")
         val LEARNED_FAR_POWER = floatPreferencesKey("learned_far_power")
         val LEARNED_ARC_SCALE = floatPreferencesKey("learned_arc_scale")
+        val HARD_ANGLE_ARC_SCALE = floatPreferencesKey("hard_angle_arc_scale")
+        val PREFER_BANK_ON_BLOCKED = booleanPreferencesKey("prefer_bank_on_blocked")
+        val BANK_SHOTS_OBSERVED = intPreferencesKey("bank_shots_observed")
+        val VIDEO_SHOTS_LEARNED = intPreferencesKey("video_shots_learned")
+        val LAST_VIDEO_SUMMARY_AR = stringPreferencesKey("last_video_summary_ar")
         val TOTAL_AUTO_SCORES = intPreferencesKey("total_auto_scores")
         val TOTAL_AUTO_CORRECTIONS = intPreferencesKey("total_auto_corrections")
         val HUMAN_SHOTS_LEARNED = intPreferencesKey("human_shots_learned")
+        val CALIBRATION_SCHEMA_VERSION = intPreferencesKey("calibration_schema_version")
+    }
+
+    companion object {
+        private const val CURRENT_CALIBRATION_SCHEMA = 2
     }
 
     val settingsFlow: Flow<OverlaySettings> = context.dataStore.data.map { prefs ->
@@ -67,15 +77,25 @@ class OverlaySettingsRepository(private val context: Context) {
     }
 
     val learnedProfileFlow: Flow<LearnedCalibrationProfile> = context.dataStore.data.map { prefs ->
-        LearnedCalibrationProfile(
-            nearPowerScale = (prefs[Keys.LEARNED_NEAR_POWER] ?: 1.0f).coerceIn(0.68f, 1.42f),
-            midPowerScale = (prefs[Keys.LEARNED_MID_POWER] ?: 1.0f).coerceIn(0.68f, 1.42f),
-            farPowerScale = (prefs[Keys.LEARNED_FAR_POWER] ?: 1.0f).coerceIn(0.68f, 1.42f),
-            learnedArcScale = (prefs[Keys.LEARNED_ARC_SCALE] ?: 1.0f).coerceIn(0.65f, 1.50f),
-            totalAutoScores = prefs[Keys.TOTAL_AUTO_SCORES] ?: 0,
-            totalAutoCorrections = prefs[Keys.TOTAL_AUTO_CORRECTIONS] ?: 0,
-            humanShotsLearned = prefs[Keys.HUMAN_SHOTS_LEARNED] ?: 0
-        )
+        val schema = prefs[Keys.CALIBRATION_SCHEMA_VERSION] ?: 1
+        if (schema < CURRENT_CALIBRATION_SCHEMA) {
+            LearnedCalibrationProfile()
+        } else {
+            LearnedCalibrationProfile(
+                nearPowerScale = (prefs[Keys.LEARNED_NEAR_POWER] ?: 1.0f).coerceIn(0.72f, 1.38f),
+                midPowerScale = (prefs[Keys.LEARNED_MID_POWER] ?: 1.0f).coerceIn(0.72f, 1.38f),
+                farPowerScale = (prefs[Keys.LEARNED_FAR_POWER] ?: 1.0f).coerceIn(0.72f, 1.38f),
+                learnedArcScale = (prefs[Keys.LEARNED_ARC_SCALE] ?: 1.0f).coerceIn(0.70f, 1.42f),
+                hardAngleArcScale = (prefs[Keys.HARD_ANGLE_ARC_SCALE] ?: 1.0f).coerceIn(0.75f, 1.45f),
+                preferBankOnBlockedHoop = prefs[Keys.PREFER_BANK_ON_BLOCKED] ?: false,
+                bankShotsObserved = prefs[Keys.BANK_SHOTS_OBSERVED] ?: 0,
+                videoShotsLearned = prefs[Keys.VIDEO_SHOTS_LEARNED] ?: 0,
+                lastVideoSummaryAr = prefs[Keys.LAST_VIDEO_SUMMARY_AR] ?: "",
+                totalAutoScores = prefs[Keys.TOTAL_AUTO_SCORES] ?: 0,
+                totalAutoCorrections = prefs[Keys.TOTAL_AUTO_CORRECTIONS] ?: 0,
+                humanShotsLearned = prefs[Keys.HUMAN_SHOTS_LEARNED] ?: 0
+            )
+        }
     }
 
     suspend fun updateGravityScale(value: Float) {
@@ -144,12 +164,25 @@ class OverlaySettingsRepository(private val context: Context) {
         context.dataStore.edit { it[Keys.SHOW_LANDING_RETICLE] = show }
     }
 
+    suspend fun updatePreferBankOnBlockedHoop(preferBank: Boolean) {
+        context.dataStore.edit {
+            it[Keys.CALIBRATION_SCHEMA_VERSION] = CURRENT_CALIBRATION_SCHEMA
+            it[Keys.PREFER_BANK_ON_BLOCKED] = preferBank
+        }
+    }
+
     suspend fun saveLearnedProfile(profile: LearnedCalibrationProfile) {
         context.dataStore.edit { prefs ->
-            prefs[Keys.LEARNED_NEAR_POWER] = profile.nearPowerScale.coerceIn(0.68f, 1.42f)
-            prefs[Keys.LEARNED_MID_POWER] = profile.midPowerScale.coerceIn(0.68f, 1.42f)
-            prefs[Keys.LEARNED_FAR_POWER] = profile.farPowerScale.coerceIn(0.68f, 1.42f)
-            prefs[Keys.LEARNED_ARC_SCALE] = profile.learnedArcScale.coerceIn(0.65f, 1.50f)
+            prefs[Keys.CALIBRATION_SCHEMA_VERSION] = CURRENT_CALIBRATION_SCHEMA
+            prefs[Keys.LEARNED_NEAR_POWER] = profile.nearPowerScale.coerceIn(0.72f, 1.38f)
+            prefs[Keys.LEARNED_MID_POWER] = profile.midPowerScale.coerceIn(0.72f, 1.38f)
+            prefs[Keys.LEARNED_FAR_POWER] = profile.farPowerScale.coerceIn(0.72f, 1.38f)
+            prefs[Keys.LEARNED_ARC_SCALE] = profile.learnedArcScale.coerceIn(0.70f, 1.42f)
+            prefs[Keys.HARD_ANGLE_ARC_SCALE] = profile.hardAngleArcScale.coerceIn(0.75f, 1.45f)
+            prefs[Keys.PREFER_BANK_ON_BLOCKED] = profile.preferBankOnBlockedHoop
+            prefs[Keys.BANK_SHOTS_OBSERVED] = profile.bankShotsObserved.coerceAtLeast(0)
+            prefs[Keys.VIDEO_SHOTS_LEARNED] = profile.videoShotsLearned.coerceAtLeast(0)
+            prefs[Keys.LAST_VIDEO_SUMMARY_AR] = profile.lastVideoSummaryAr
             prefs[Keys.TOTAL_AUTO_SCORES] = profile.totalAutoScores.coerceAtLeast(0)
             prefs[Keys.TOTAL_AUTO_CORRECTIONS] = profile.totalAutoCorrections.coerceAtLeast(0)
             prefs[Keys.HUMAN_SHOTS_LEARNED] = profile.humanShotsLearned.coerceAtLeast(0)
