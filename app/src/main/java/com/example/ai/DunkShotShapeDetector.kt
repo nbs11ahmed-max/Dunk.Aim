@@ -95,8 +95,8 @@ object DunkShotShapeDetector {
         val gh = bitmap.height / step
         if (gw < 60 || gh < 90) return null
 
-        val yStart = (gh * 0.08f).toInt()
-        val yEnd = (gh * 0.90f).toInt()
+        val yStart = (gh * 0.06f).toInt()
+        val yEnd = (gh * 0.96f).toInt()
         val xStart = (gw * 0.03f).toInt()
         val xEnd = (gw * 0.97f).toInt()
 
@@ -119,22 +119,22 @@ object DunkShotShapeDetector {
                 val g = (c ushr 8) and 0xFF
                 val b = c and 0xFF
                 val grRatio = if (r > 0) g.toFloat() / r.toFloat() else 1f
-                if (r >= 178 && g in 74..198 && b <= 90 && (r - b) >= 100 && grRatio in 0.42f..0.82f) {
+                if (r >= 178 && g in 74..220 && b <= 102 && (r - b) >= 98 && grRatio in 0.42f..0.86f) {
                     mask[rowOffset + gx] = true
                 }
             }
         }
 
         val bridged = dilateMask(mask, gw, gh, yStart, yEnd, xStart, xEnd, radius = 1)
-        val comps = extractComponents(bridged, gw, gh, yStart, yEnd, xStart, xEnd, minCount = max(12, (gw * gh) / 2800))
+        val comps = extractComponents(bridged, gw, gh, yStart, yEnd, xStart, xEnd, minCount = max(14, (gw * gh) / 2600))
         val best = comps.firstOrNull { comp ->
             val aspect = comp.width.toFloat() / comp.height.toFloat().coerceAtLeast(1f)
-            aspect in 0.45f..1.85f && (comp.width.toFloat() / gw) in 0.03f..0.24f
+            aspect in 0.42f..1.95f && (comp.width.toFloat() / gw) in 0.038f..0.24f
         } ?: return null
 
         return NormalizedPoint(
             x = (best.boxCenterX / gw.toFloat()).coerceIn(0.03f, 0.97f),
-            y = (best.boxCenterY / gh.toFloat()).coerceIn(0.05f, 0.95f)
+            y = (best.boxCenterY / gh.toFloat()).coerceIn(0.05f, 0.96f)
         )
     }
 

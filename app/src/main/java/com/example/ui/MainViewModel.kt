@@ -16,6 +16,7 @@ import com.example.data.OverlaySettingsRepository
 import com.example.overlay.AutoThrowAccessibilityService
 import com.example.physics.AimDetectionResult
 import com.example.physics.DetectionEngineMode
+import com.example.physics.LearnedCalibrationProfile
 import com.example.physics.OverlaySettings
 import com.example.physics.TrajectoryColorOption
 import kotlinx.coroutines.CancellationException
@@ -54,6 +55,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5_000),
             initialValue = OverlaySettings()
+        )
+
+    val learnedProfile: StateFlow<LearnedCalibrationProfile> = settingsRepository.learnedProfileFlow
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = LearnedCalibrationProfile()
         )
 
     val runtimeState: StateFlow<OverlayRuntimeSnapshot> = OverlayRuntimeState.state
@@ -106,6 +114,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { settingsRepository.updateAutoThrowEnabled(enabled) }
     }
 
+    fun updateLearningModeEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            if (enabled) {
+                settingsRepository.updateAutoScanEnabled(false)
+            }
+            settingsRepository.updateLearningModeEnabled(enabled)
+        }
+    }
+
     fun updateThrowPowerScale(value: Float) {
         viewModelScope.launch { settingsRepository.updateThrowPowerScale(value) }
     }
@@ -116,6 +133,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateShowLandingReticle(show: Boolean) {
         viewModelScope.launch { settingsRepository.updateShowLandingReticle(show) }
+    }
+
+    fun resetLearnedProfile() {
+        viewModelScope.launch {
+            settingsRepository.resetLearnedProfile()
+            OverlayRuntimeState.updateLearnedProfile(LearnedCalibrationProfile())
+        }
     }
 
     fun resetDefaults() {

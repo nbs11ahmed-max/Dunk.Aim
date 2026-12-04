@@ -60,9 +60,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.School
 import com.example.R
 import com.example.data.OverlayRuntimeSnapshot
 import com.example.physics.DetectionEngineMode
+import com.example.physics.LearnedCalibrationProfile
 import com.example.physics.OverlaySettings
 import com.example.ui.theme.AlertRose
 import com.example.ui.theme.CourtCard
@@ -82,6 +84,7 @@ fun ControlHubScreen(
     isAutoThrowReady: Boolean,
     runtimeState: OverlayRuntimeSnapshot,
     settings: OverlaySettings,
+    learnedProfile: LearnedCalibrationProfile,
     onRequestOverlayPermission: () -> Unit,
     onRequestNotificationPermission: () -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
@@ -91,6 +94,7 @@ fun ControlHubScreen(
     onToggleAutoScan: (Boolean) -> Unit,
     onAutoScanMaxCountChange: (Int) -> Unit,
     onToggleAutoThrow: (Boolean) -> Unit,
+    onToggleLearningMode: (Boolean) -> Unit,
     onToggleOfflineBeast: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -422,6 +426,86 @@ fun ControlHubScreen(
                         }
                     }
 
+                    // Offline Human-Play Learning toggle row
+                    Surface(
+                        color = CourtCardElevated,
+                        shape = MaterialTheme.shapes.medium,
+                        border = if (settings.learningModeEnabled) {
+                            BorderStroke(1.dp, CyberCyan.copy(alpha = 0.65f))
+                        } else {
+                            null
+                        }
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.School,
+                                        contentDescription = null,
+                                        tint = CyberCyan
+                                    )
+                                    Column {
+                                        Text(
+                                            text = "التعلّم من لعبي (أوفلاين 🎓)",
+                                            style = MaterialTheme.typography.titleMedium
+                                        )
+                                        Text(
+                                            text = "العب بنفسك وسيحلل التطبيق قوسك الناجح ويحفظ أسلوبك لتتحسن الرميات التلقائية كل مرة",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                Switch(
+                                    checked = settings.learningModeEnabled,
+                                    onCheckedChange = onToggleLearningMode,
+                                    modifier = Modifier.testTag("learning_mode_switch"),
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = Color(0xFF002026),
+                                        checkedTrackColor = CyberCyan
+                                    )
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                MemoryStatBadge(
+                                    label = "رمياتك المتعلَّمة",
+                                    value = "${learnedProfile.humanShotsLearned}",
+                                    accent = CyberCyan,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                MemoryStatBadge(
+                                    label = "أهداف تلقائية",
+                                    value = "${learnedProfile.totalAutoScores}",
+                                    accent = MatrixGreen,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                MemoryStatBadge(
+                                    label = "تصحيحات ذاتية",
+                                    value = "${learnedProfile.totalAutoCorrections}",
+                                    accent = NeonOrange,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+
                     AnimatedVisibility(visible = runtimeState.lastError != null) {
                         Surface(
                             color = AlertRose.copy(alpha = 0.14f),
@@ -700,5 +784,37 @@ private fun StepLine(num: String, text: String) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.weight(1f)
         )
+    }
+}
+
+@Composable
+private fun MemoryStatBadge(
+    label: String,
+    value: String,
+    accent: Color,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        color = MidnightCourt.copy(alpha = 0.72f),
+        shape = MaterialTheme.shapes.small,
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleMedium,
+                color = accent,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
     }
 }

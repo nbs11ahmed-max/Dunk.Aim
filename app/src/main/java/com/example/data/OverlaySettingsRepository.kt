@@ -11,6 +11,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.physics.DetectionEngineMode
+import com.example.physics.LearnedCalibrationProfile
 import com.example.physics.OverlaySettings
 import com.example.physics.TrajectoryColorOption
 import kotlinx.coroutines.flow.Flow
@@ -31,9 +32,19 @@ class OverlaySettingsRepository(private val context: Context) {
         val AUTO_SCAN_MAX_COUNT = intPreferencesKey("auto_scan_max_count")
         val DETECTION_ENGINE_MODE = stringPreferencesKey("detection_engine_mode")
         val AUTO_THROW_ENABLED = booleanPreferencesKey("auto_throw_enabled")
+        val LEARNING_MODE_ENABLED = booleanPreferencesKey("learning_mode_enabled")
         val THROW_POWER_SCALE = floatPreferencesKey("throw_power_scale")
         val SHOW_PULLBACK_GUIDE = booleanPreferencesKey("show_pullback_guide")
         val SHOW_LANDING_RETICLE = booleanPreferencesKey("show_landing_reticle")
+
+        // Persistent offline learning & self-calibration memory
+        val LEARNED_NEAR_POWER = floatPreferencesKey("learned_near_power")
+        val LEARNED_MID_POWER = floatPreferencesKey("learned_mid_power")
+        val LEARNED_FAR_POWER = floatPreferencesKey("learned_far_power")
+        val LEARNED_ARC_SCALE = floatPreferencesKey("learned_arc_scale")
+        val TOTAL_AUTO_SCORES = intPreferencesKey("total_auto_scores")
+        val TOTAL_AUTO_CORRECTIONS = intPreferencesKey("total_auto_corrections")
+        val HUMAN_SHOTS_LEARNED = intPreferencesKey("human_shots_learned")
     }
 
     val settingsFlow: Flow<OverlaySettings> = context.dataStore.data.map { prefs ->
@@ -48,9 +59,22 @@ class OverlaySettingsRepository(private val context: Context) {
             autoScanMaxCount = prefs[Keys.AUTO_SCAN_MAX_COUNT] ?: 2,
             detectionEngineMode = DetectionEngineMode.fromId(prefs[Keys.DETECTION_ENGINE_MODE]),
             autoThrowEnabled = prefs[Keys.AUTO_THROW_ENABLED] ?: false,
+            learningModeEnabled = prefs[Keys.LEARNING_MODE_ENABLED] ?: false,
             throwPowerScale = prefs[Keys.THROW_POWER_SCALE] ?: 1.0f,
             showPullBackGuide = prefs[Keys.SHOW_PULLBACK_GUIDE] ?: false,
             showLandingReticle = prefs[Keys.SHOW_LANDING_RETICLE] ?: true
+        )
+    }
+
+    val learnedProfileFlow: Flow<LearnedCalibrationProfile> = context.dataStore.data.map { prefs ->
+        LearnedCalibrationProfile(
+            nearPowerScale = (prefs[Keys.LEARNED_NEAR_POWER] ?: 1.0f).coerceIn(0.68f, 1.42f),
+            midPowerScale = (prefs[Keys.LEARNED_MID_POWER] ?: 1.0f).coerceIn(0.68f, 1.42f),
+            farPowerScale = (prefs[Keys.LEARNED_FAR_POWER] ?: 1.0f).coerceIn(0.68f, 1.42f),
+            learnedArcScale = (prefs[Keys.LEARNED_ARC_SCALE] ?: 1.0f).coerceIn(0.72f, 1.38f),
+            totalAutoScores = prefs[Keys.TOTAL_AUTO_SCORES] ?: 0,
+            totalAutoCorrections = prefs[Keys.TOTAL_AUTO_CORRECTIONS] ?: 0,
+            humanShotsLearned = prefs[Keys.HUMAN_SHOTS_LEARNED] ?: 0
         )
     }
 
@@ -91,7 +115,21 @@ class OverlaySettingsRepository(private val context: Context) {
     }
 
     suspend fun updateAutoThrowEnabled(enabled: Boolean) {
-        context.dataStore.edit { it[Keys.AUTO_THROW_ENABLED] = enabled }
+        context.dataStore.edit {
+            it[Keys.AUTO_THROW_ENABLED] = enabled
+            if (enabled) {
+                it[Keys.LEARNING_MODE_ENABLED] = false
+            }
+        }
+    }
+
+    suspend fun updateLearningModeEnabled(enabled: Boolean) {
+        context.dataStore.edit {
+            it[Keys.LEARNING_MODE_ENABLED] = enabled
+            if (enabled) {
+                it[Keys.AUTO_THROW_ENABLED] = false
+            }
+        }
     }
 
     suspend fun updateThrowPowerScale(value: Float) {
@@ -106,7 +144,38 @@ class OverlaySettingsRepository(private val context: Context) {
         context.dataStore.edit { it[Keys.SHOW_LANDING_RETICLE] = show }
     }
 
+    suspend fun saveLearnedProfile(profile: LearnedCalibrationProfile) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.LEARNED_NEAR_POWER] = profile.nearPowerScale.coerceIn(0.68f, 1.42f)
+            prefs[Keys.LEARNED_MID_POWER] = profile.midPowerScale.coerceIn(0.68f, 1.42f)
+            prefs[Keys.LEARNED_FAR_POWER] = profile.farPowerScale.coerceIn(0.68f, 1.42f)
+            prefs[Keys.LEARNED_ARC_SCALE] = profile.learnedArcScale.coerceIn(0.72f, 1.38f)
+            prefs[Keys.TOTAL_AUTO_SCORES] = profile.totalAutoScores.coerceAtLeast(0)
+            prefs[Keys.TOTAL_AUTO_CORRECTIONS] = profile.totalAutoCorrections.coerceAtLeast(0)
+            prefs[Keys.HUMAN_SHOTS_LEARNED] = profile.humanShotsLearned.coerceAtLeast(0)
+        }
+    }
+
+    suspend fun resetLearnedProfile() {
+        saveLearnedProfile(LearnedCalibrationProfile())
+    }
+
     suspend fun resetDefaults() {
-        context.dataStore.edit { it.clear() }
+        context.dataStore.edit { prefs ->
+            prefs.remove(Keys.GRAVITY_SCALE)
+            prefs.remove(Keys.PULLBACK_MULTIPLIER)
+            prefs.remove(Keys.LINE_OPACITY)
+            prefs.remove(Keys.STROKE_WIDTH_DP)
+            prefs.remove(Keys.COLOR_ID)
+            prefs.remove(Keys.AUTO_SCAN_ENABLED)
+            prefs.remove(Keys.AUTO_SCAN_INTERVAL_MS)
+            prefs.remove(Keys.AUTO_SCAN_MAX_COUNT)
+            prefs.remove(Keys.DETECTION_ENGINE_MODE)
+            prefs.remove(Keys.AUTO_THROW_ENABLED)
+            prefs.remove(Keys.LEARNING_MODE_ENABLED)
+            prefs.remove(Keys.THROW_POWER_SCALE)
+            prefs.remove(Keys.SHOW_PULLBACK_GUIDE)
+            prefs.remove(Keys.SHOW_LANDING_RETICLE)
+        }
     }
 }

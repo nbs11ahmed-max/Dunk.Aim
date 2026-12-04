@@ -31,6 +31,7 @@ import com.example.physics.OverlaySettings
 import com.example.physics.ShotFeedbackCalibrator
 import com.example.physics.ShotOutcome
 import com.example.physics.TrajectoryColorOption
+import com.example.physics.TrajectorySolver
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -41,6 +42,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.hypot
 
 private const val TAG = "OverlayGuideService"
 private const val CHANNEL_ID = "dunkguide_overlay_channel"
@@ -97,6 +99,13 @@ class OverlayGuideService : Service() {
         }
     }
 
+    private data class HumanShotSetup(
+        val ball: NormalizedPoint,
+        val hoop: NormalizedPoint,
+        val hoopAngleDeg: Float,
+        val recommendedArcHeight: Float
+    )
+
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private lateinit var windowManager: WindowManager
@@ -111,11 +120,23 @@ class OverlayGuideService : Service() {
 
     private var currentSettings = OverlaySettings()
     private var autoScanJob: Job? = null
+    private var learnJob: Job? = null
     private var activeScanJob: Job? = null
     private var lastCloudFallbackAtMs = 0L
+
+    // Post-throw tracking (detects rapid downward falls + Game Over disappearance for auto self-correction)
     private var postThrowWaitUntilMs = 0L
     private var throwDispatchedAtMs = 0L
+    private var consecutiveFallFrames = 0
+    private var consecutiveDisappearedFrames = 0
     private var throwAfterNextScan = false
+
+    // Offline Human-Play Learning tracking
+    private var humanSetup: HumanShotSetup? = null
+    private var humanInFlight = false
+    private var humanLaunchAtMs = 0L
+    private var humanMissedFrames = 0
+    private val humanFlightSamples = mutableListOf<NormalizedPoint>()
 
     private val calibrator = ShotFeedbackCalibrator()
     private val recentAutoSamples = mutableListOf<AimDetectionResult>()
@@ -200,6 +221,13 @@ class OverlayGuideService : Service() {
 
     private fun observeStateAndSettings() {
         serviceScope.launch {
+            settingsRepository.learnedProfileFlow.collect { storedProfile ->
+                calibrator.syncFromStorage(storedProfile)
+                OverlayRuntimeState.updateLearnedProfile(storedProfile)
+            }
+        }
+
+        serviceScope.launch {
             combine(
                 OverlayRuntimeState.state,
                 settingsRepository.settingsFlow,
@@ -211,6 +239,7 @@ class OverlayGuideService : Service() {
                     currentSettings.autoScanIntervalMs != settings.autoScanIntervalMs ||
                     currentSettings.autoScanMaxCount != settings.autoScanMaxCount ||
                     currentSettings.autoThrowEnabled != settings.autoThrowEnabled
+                val learnChanged = currentSettings.learningModeEnabled != settings.learningModeEnabled
                 currentSettings = settings
 
                 trajectoryView?.updateState(snapshot, settings)
@@ -220,35 +249,57 @@ class OverlayGuideService : Service() {
                 if (autoChanged) {
                     syncAutoScanLoop()
                 }
+                if (learnChanged) {
+                    syncHumanLearnLoop()
+                }
             }
+        }
+    }
+
+    private fun resolveAspectRatio(): Float {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val rect = windowManager.maximumWindowMetrics.bounds
+            rect.width().toFloat().coerceAtLeast(360f) / rect.height().toFloat().coerceAtLeast(640f)
+        } else {
+            val dm = resources.displayMetrics
+            dm.widthPixels.toFloat().coerceAtLeast(360f) / dm.heightPixels.toFloat().coerceAtLeast(640f)
         }
     }
 
     private fun syncAutoScanLoop() {
         autoScanJob?.cancel()
-        if (!currentSettings.autoScanEnabled) return
+        if (!currentSettings.autoScanEnabled || currentSettings.learningModeEnabled) return
 
         recentAutoSamples.clear()
         recentSampleTimesMs.clear()
         OverlayRuntimeState.resetAutoCycleState()
 
         autoScanJob = serviceScope.launch {
-            while (currentSettings.autoScanEnabled) {
+            while (currentSettings.autoScanEnabled && !currentSettings.learningModeEnabled) {
                 val isBeastContinuous = currentSettings.autoThrowEnabled && currentSettings.autoScanEnabled
-                val loopDelayMs = if (isBeastContinuous) {
-                    150L
-                } else {
-                    currentSettings.autoScanIntervalMs
-                }
+                val loopDelayMs = if (isBeastContinuous) 130L else currentSettings.autoScanIntervalMs
                 delay(loopDelayMs)
 
                 val now = System.currentTimeMillis()
                 if (now < postThrowWaitUntilMs) {
-                    // Sample mid-flight ball position cleanly (~250..850ms after throw) for adaptive power tuning
-                    if (isBeastContinuous && (now - throwDispatchedAtMs) in 250L..850L) {
-                        sampleMidFlightBall()
+                    // Actively watch mid-flight ball + catch rapid downward drops before Game Over
+                    val elapsedSinceThrow = now - throwDispatchedAtMs
+                    if (calibrator.hasActiveShot() && elapsedSinceThrow >= 190L) {
+                        val lost = inspectThrownBallFlight(elapsedSinceThrow)
+                        if (lost) {
+                            postThrowWaitUntilMs = 0L
+                        }
                     }
                     continue
+                }
+
+                // If previous shot just finished its wait window without settling and didn't lose yet, check once more
+                if (calibrator.hasActiveShot() && calibrator.activeShotAgeMs(now) >= 1500L) {
+                    val snapCheck = OverlayRuntimeState.state.value
+                    if (snapCheck.hasMediaProjection) {
+                        val lost = inspectThrownBallFlight(calibrator.activeShotAgeMs(now), finalCheck = true)
+                        if (lost) continue
+                    }
                 }
 
                 val snap = OverlayRuntimeState.state.value
@@ -271,9 +322,183 @@ class OverlayGuideService : Service() {
         }
     }
 
-    private suspend fun sampleMidFlightBall() {
-        val controller = captureController ?: return
-        val bitmap = controller.captureLatestBitmap() ?: return
+    /**
+     * Offline Human-Play Coaching Loop: observes the user playing Dunk Shot in real time,
+     * tracks resting ball + target hoop, captures the launched parabola when the human throws,
+     * and on every clean SCORE learns and saves the player's natural arc height persistently.
+     */
+    private fun syncHumanLearnLoop() {
+        learnJob?.cancel()
+        humanSetup = null
+        humanInFlight = false
+        humanMissedFrames = 0
+        humanFlightSamples.clear()
+
+        if (!currentSettings.learningModeEnabled) return
+
+        learnJob = serviceScope.launch {
+            while (currentSettings.learningModeEnabled) {
+                delay(115L)
+                val snap = OverlayRuntimeState.state.value
+                if (!snap.hasMediaProjection || snap.isManualEditMode) continue
+
+                val controller = captureController ?: continue
+                val bitmap = controller.captureLatestBitmap() ?: continue
+                try {
+                    val ignoreBounds = getControlViewIgnoreBounds()
+                    val flightPt = withContext(Dispatchers.Default) {
+                        DunkShotShapeDetector.detectFlightBall(
+                            bitmap = bitmap,
+                            ignoreLeft = ignoreBounds[0],
+                            ignoreTop = ignoreBounds[1],
+                            ignoreRight = ignoreBounds[2],
+                            ignoreBottom = ignoreBounds[3]
+                        )
+                    }
+
+                    if (!humanInFlight) {
+                        val detected = withContext(Dispatchers.Default) {
+                            DunkShotShapeDetector.detect(
+                                bitmap = bitmap,
+                                ignoreLeft = ignoreBounds[0],
+                                ignoreTop = ignoreBounds[1],
+                                ignoreRight = ignoreBounds[2],
+                                ignoreBottom = ignoreBounds[3]
+                            )
+                        }
+
+                        val activeSetup = humanSetup
+                        if (activeSetup != null && flightPt != null) {
+                            val movedFromRest = hypot(
+                                (flightPt.x - activeSetup.ball.x).toDouble(),
+                                (flightPt.y - activeSetup.ball.y).toDouble()
+                            ).toFloat()
+                            if (movedFromRest > 0.048f) {
+                                // Human just released the shot! Start tracking flight parabola
+                                humanInFlight = true
+                                humanLaunchAtMs = System.currentTimeMillis()
+                                humanMissedFrames = 0
+                                humanFlightSamples.clear()
+                                humanFlightSamples.add(flightPt)
+                                OverlayRuntimeState.updateShotNote("🎓 جاري تحليل رميتك أثناء الطيران...")
+                                continue
+                            }
+                        }
+
+                        if (detected != null && detected.gameDetected) {
+                            humanSetup = HumanShotSetup(
+                                ball = NormalizedPoint(detected.ballX, detected.ballY),
+                                hoop = NormalizedPoint(detected.hoopX, detected.hoopY),
+                                hoopAngleDeg = detected.hoopAngleDeg,
+                                recommendedArcHeight = detected.recommendedArcHeight
+                            )
+                            OverlayRuntimeState.applyDetection(
+                                result = detected.copy(
+                                    shotNote = "🎓 وضع التعلّم نشط (${calibrator.currentProfile.humanShotsLearned} رمية) — العب بشكل طبيعي"
+                                ),
+                                durationMs = 15L,
+                                incrementAutoPass = false
+                            )
+                        }
+                    } else {
+                        val setup = humanSetup
+                        if (setup == null) {
+                            humanInFlight = false
+                            continue
+                        }
+                        if (flightPt != null) {
+                            humanFlightSamples.add(flightPt)
+                            if (humanFlightSamples.size > 24) {
+                                humanFlightSamples.removeAt(0)
+                            }
+                            humanMissedFrames = 0
+                            // Check if human's shot missed & dropped fast below hoops
+                            if (flightPt.y >= 0.85f && (System.currentTimeMillis() - humanLaunchAtMs) >= 450L) {
+                                humanInFlight = false
+                                humanFlightSamples.clear()
+                                OverlayRuntimeState.updateShotNote("🎓 رمية ضائعة — بانتظار الرمية الناجحة التالية")
+                                continue
+                            }
+                        } else {
+                            humanMissedFrames++
+                        }
+
+                        val flightAge = System.currentTimeMillis() - humanLaunchAtMs
+                        if (flightAge >= 520L) {
+                            val settledCheck = withContext(Dispatchers.Default) {
+                                DunkShotShapeDetector.detect(
+                                    bitmap = bitmap,
+                                    ignoreLeft = ignoreBounds[0],
+                                    ignoreTop = ignoreBounds[1],
+                                    ignoreRight = ignoreBounds[2],
+                                    ignoreBottom = ignoreBounds[3]
+                                )
+                            }
+                            if (settledCheck != null && settledCheck.gameDetected) {
+                                val distFromStart = hypot(
+                                    (settledCheck.ballX - setup.ball.x).toDouble(),
+                                    (settledCheck.ballY - setup.ball.y).toDouble()
+                                ).toFloat()
+                                if (distFromStart >= 0.068f) {
+                                    // Ball landed cleanly in the NEXT hoop -> learn from human's winning trajectory!
+                                    val learnUpdate = calibrator.learnFromHumanShot(
+                                        startBall = setup.ball,
+                                        targetHoop = setup.hoop,
+                                        hoopAngleDeg = setup.hoopAngleDeg,
+                                        recommendedArcHeight = setup.recommendedArcHeight,
+                                        humanSamples = humanFlightSamples.toList(),
+                                        settings = currentSettings,
+                                        aspectRatio = resolveAspectRatio()
+                                    )
+                                    if (learnUpdate.learned) {
+                                        settingsRepository.saveLearnedProfile(learnUpdate.updatedProfile)
+                                    }
+                                    OverlayRuntimeState.updateLearnedProfile(
+                                        learnUpdate.updatedProfile,
+                                        learnUpdate.noteAr
+                                    )
+                                    humanInFlight = false
+                                    humanFlightSamples.clear()
+                                    humanSetup = HumanShotSetup(
+                                        ball = NormalizedPoint(settledCheck.ballX, settledCheck.ballY),
+                                        hoop = NormalizedPoint(settledCheck.hoopX, settledCheck.hoopY),
+                                        hoopAngleDeg = settledCheck.hoopAngleDeg,
+                                        recommendedArcHeight = settledCheck.recommendedArcHeight
+                                    )
+                                } else if (flightAge >= 1250L) {
+                                    // Returned to original hoop
+                                    humanInFlight = false
+                                    humanFlightSamples.clear()
+                                }
+                            } else if (humanMissedFrames >= 4 || flightAge >= 2500L) {
+                                // Disappeared into Game Over
+                                humanInFlight = false
+                                humanFlightSamples.clear()
+                                humanSetup = null
+                                OverlayRuntimeState.updateShotNote("🎓 انتهت الجولة — جاهز للتعلّم في الجولة القادمة")
+                            }
+                        }
+                    }
+                } finally {
+                    if (!bitmap.isRecycled) {
+                        bitmap.recycle()
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Watches the thrown ball during flight. If it detects the ball falling rapidly downward
+     * past the hoops OR disappearing off-screen into Game Over, it triggers immediate closed-loop
+     * power/arc correction and persists it to DataStore. Returns true if a miss was finalized.
+     */
+    private suspend fun inspectThrownBallFlight(
+        elapsedSinceThrowMs: Long,
+        finalCheck: Boolean = false
+    ): Boolean {
+        val controller = captureController ?: return false
+        val bitmap = controller.captureLatestBitmap() ?: return false
         try {
             val ignoreBounds = getControlViewIgnoreBounds()
             val pos = withContext(Dispatchers.Default) {
@@ -285,9 +510,50 @@ class OverlayGuideService : Service() {
                     ignoreBottom = ignoreBounds[3]
                 )
             }
+
             if (pos != null) {
                 calibrator.recordFlightSample(pos)
+                consecutiveDisappearedFrames = 0
+                if (calibrator.isRapidDownwardFall() && elapsedSinceThrowMs >= 460L) {
+                    consecutiveFallFrames++
+                } else {
+                    consecutiveFallFrames = 0
+                }
+                if (consecutiveFallFrames >= 2 || (pos.y >= 0.85f && elapsedSinceThrowMs >= 520L)) {
+                    val missUpdate = calibrator.onBallLostFalling()
+                    settingsRepository.saveLearnedProfile(missUpdate.updatedProfile)
+                    OverlayRuntimeState.updateLearnedProfile(missUpdate.updatedProfile, missUpdate.noteAr)
+                    consecutiveFallFrames = 0
+                    consecutiveDisappearedFrames = 0
+                    return true
+                }
+            } else if (elapsedSinceThrowMs >= 880L || finalCheck) {
+                // Ball not visible as an airborne orange ball; check if a settled hoop scene exists or Game Over!
+                val settled = withContext(Dispatchers.Default) {
+                    DunkShotShapeDetector.detect(
+                        bitmap = bitmap,
+                        ignoreLeft = ignoreBounds[0],
+                        ignoreTop = ignoreBounds[1],
+                        ignoreRight = ignoreBounds[2],
+                        ignoreBottom = ignoreBounds[3]
+                    )
+                }
+                if (settled == null || !settled.gameDetected) {
+                    consecutiveDisappearedFrames++
+                    if (consecutiveDisappearedFrames >= 3 || (finalCheck && consecutiveDisappearedFrames >= 1)) {
+                        val missUpdate = calibrator.onBallLostFalling()
+                        settingsRepository.saveLearnedProfile(missUpdate.updatedProfile)
+                        OverlayRuntimeState.updateLearnedProfile(missUpdate.updatedProfile, missUpdate.noteAr)
+                        consecutiveFallFrames = 0
+                        consecutiveDisappearedFrames = 0
+                        return true
+                    }
+                } else {
+                    // Scene is settled and visible -> end post-throw flight wait early so normal scan evaluates score/miss!
+                    postThrowWaitUntilMs = 0L
+                }
             }
+            return false
         } finally {
             if (!bitmap.isRecycled) {
                 bitmap.recycle()
@@ -333,11 +599,23 @@ class OverlayGuideService : Service() {
                 },
                 onToggleAutoClick = {
                     serviceScope.launch {
+                        if (currentSettings.learningModeEnabled) {
+                            settingsRepository.updateLearningModeEnabled(false)
+                        }
                         settingsRepository.updateAutoScanEnabled(!currentSettings.autoScanEnabled)
                     }
                 },
                 onThrowClick = { triggerThrowOrOpenSettings() },
                 onThrowLongClick = { toggleContinuousBeastMode() },
+                onToggleLearnClick = {
+                    serviceScope.launch {
+                        val turningOn = !currentSettings.learningModeEnabled
+                        if (turningOn) {
+                            settingsRepository.updateAutoScanEnabled(false)
+                        }
+                        settingsRepository.updateLearningModeEnabled(turningOn)
+                    }
+                },
                 onToggleEditClick = { OverlayRuntimeState.toggleManualEditMode() },
                 onToggleCollapseClick = { OverlayRuntimeState.toggleMenuCollapsed() },
                 onToggleVisibilityClick = { OverlayRuntimeState.toggleLineVisible() },
@@ -380,6 +658,8 @@ class OverlayGuideService : Service() {
         recentAutoSamples.clear()
         recentSampleTimesMs.clear()
         postThrowWaitUntilMs = 0L
+        consecutiveFallFrames = 0
+        consecutiveDisappearedFrames = 0
         if (!turningOn) {
             calibrator.resetSession()
         }
@@ -400,6 +680,39 @@ class OverlayGuideService : Service() {
         } catch (_: Exception) {
             OverlayRuntimeState.setError("افتح إعدادات إمكانية الوصول لتفعيل الرمي التلقائي")
         }
+    }
+
+    private fun recordDispatchedThrow(
+        ball: NormalizedPoint,
+        hoop: NormalizedPoint,
+        hoopAngleDeg: Float,
+        recommendedArcHeight: Float,
+        waitMs: Long
+    ) {
+        val tNow = System.currentTimeMillis()
+        val aspect = resolveAspectRatio()
+        val expectedApex = TrajectorySolver.solve(
+            ball = ball,
+            hoop = hoop,
+            hoopAngleDeg = hoopAngleDeg,
+            settings = currentSettings,
+            recommendedArcHeight = recommendedArcHeight,
+            aspectRatio = aspect,
+            sampleCount = 12,
+            learnedProfile = calibrator.currentProfile
+        ).apexPoint.y
+
+        throwDispatchedAtMs = tNow
+        postThrowWaitUntilMs = tNow + waitMs
+        consecutiveFallFrames = 0
+        consecutiveDisappearedFrames = 0
+        calibrator.onShotDispatched(
+            ball = ball,
+            hoop = hoop,
+            nowMs = tNow,
+            aspectRatio = aspect,
+            expectedApexY = expectedApex
+        )
     }
 
     private fun triggerThrowOrOpenSettings() {
@@ -427,15 +740,18 @@ class OverlayGuideService : Service() {
         AutoThrowAccessibilityService.performCalculatedThrow(
             context = this,
             settings = currentSettings,
-            sessionPowerMultiplier = calibrator.sessionPowerMultiplier
+            learnedProfile = calibrator.currentProfile
         ) { ok ->
             if (!ok) {
                 OverlayRuntimeState.setError("تعذر تنفيذ حركة السحب")
             } else {
-                val tNow = System.currentTimeMillis()
-                throwDispatchedAtMs = tNow
-                postThrowWaitUntilMs = tNow + 920L
-                calibrator.onShotDispatched(ballAtThrow, hoopAtThrow, tNow)
+                recordDispatchedThrow(
+                    ball = ballAtThrow,
+                    hoop = hoopAtThrow,
+                    hoopAngleDeg = snap.hoopAngleDeg,
+                    recommendedArcHeight = snap.recommendedArcHeight,
+                    waitMs = 1150L
+                )
             }
         }
     }
@@ -572,13 +888,16 @@ class OverlayGuideService : Service() {
                         AutoThrowAccessibilityService.performCalculatedThrow(
                             context = this@OverlayGuideService,
                             settings = currentSettings,
-                            sessionPowerMultiplier = calibrator.sessionPowerMultiplier
+                            learnedProfile = calibrator.currentProfile
                         ) { ok ->
                             if (ok) {
-                                val tNow = System.currentTimeMillis()
-                                throwDispatchedAtMs = tNow
-                                postThrowWaitUntilMs = tNow + 920L
-                                calibrator.onShotDispatched(ballAtThrow, hoopAtThrow, tNow)
+                                recordDispatchedThrow(
+                                    ball = ballAtThrow,
+                                    hoop = hoopAtThrow,
+                                    hoopAngleDeg = detection.hoopAngleDeg,
+                                    recommendedArcHeight = detection.recommendedArcHeight,
+                                    waitMs = 1150L
+                                )
                             }
                         }
                     }
@@ -614,7 +933,7 @@ class OverlayGuideService : Service() {
         val now = System.currentTimeMillis()
         val prev = recentAutoSamples.lastOrNull()
         if (prev != null) {
-            val ballMoved = kotlin.math.hypot(
+            val ballMoved = hypot(
                 (detection.ballX - prev.ballX).toDouble(),
                 (detection.ballY - prev.ballY).toDouble()
             ).toFloat()
@@ -637,14 +956,14 @@ class OverlayGuideService : Service() {
 
         val stabilized = if (isBallSettled) {
             val outcomeUpdate = calibrator.onNextBallSettled(
-                NormalizedPoint(stabilizedRaw.ballX, stabilizedRaw.ballY)
+                newBall = NormalizedPoint(stabilizedRaw.ballX, stabilizedRaw.ballY),
+                nowMs = now
             )
-            val statusNote = when (outcomeUpdate.outcome) {
-                ShotOutcome.MISSED_SHORT -> "تصحيح تلقائي (+قوة ${String.format("%.2f", outcomeUpdate.newPowerMultiplier)}x)"
-                ShotOutcome.MISSED_LONG -> "تصحيح تلقائي (-قوة ${String.format("%.2f", outcomeUpdate.newPowerMultiplier)}x)"
-                ShotOutcome.SCORED -> if (outcomeUpdate.streak >= 2) "سلسلة ناجحة: ${outcomeUpdate.streak} ⚡" else stabilizedRaw.shotNote
-                else -> stabilizedRaw.shotNote
+            if (outcomeUpdate.outcome != ShotOutcome.NONE) {
+                settingsRepository.saveLearnedProfile(outcomeUpdate.updatedProfile)
+                OverlayRuntimeState.updateLearnedProfile(outcomeUpdate.updatedProfile)
             }
+            val statusNote = outcomeUpdate.noteAr.ifBlank { stabilizedRaw.shotNote }
             stabilizedRaw.copy(shotNote = statusNote)
         } else {
             stabilizedRaw
@@ -666,13 +985,16 @@ class OverlayGuideService : Service() {
                 AutoThrowAccessibilityService.performCalculatedThrow(
                     context = this,
                     settings = currentSettings,
-                    sessionPowerMultiplier = calibrator.sessionPowerMultiplier
+                    learnedProfile = calibrator.currentProfile
                 ) { ok ->
                     if (ok) {
-                        val tNow = System.currentTimeMillis()
-                        throwDispatchedAtMs = tNow
-                        postThrowWaitUntilMs = tNow + 940L
-                        calibrator.onShotDispatched(ballAtThrow, hoopAtThrow, tNow)
+                        recordDispatchedThrow(
+                            ball = ballAtThrow,
+                            hoop = hoopAtThrow,
+                            hoopAngleDeg = stabilized.hoopAngleDeg,
+                            recommendedArcHeight = stabilized.recommendedArcHeight,
+                            waitMs = 1280L
+                        )
                     }
                     recentAutoSamples.clear()
                     recentSampleTimesMs.clear()
@@ -688,13 +1010,16 @@ class OverlayGuideService : Service() {
                 AutoThrowAccessibilityService.performCalculatedThrow(
                     context = this,
                     settings = currentSettings,
-                    sessionPowerMultiplier = calibrator.sessionPowerMultiplier
+                    learnedProfile = calibrator.currentProfile
                 ) { ok ->
                     if (ok) {
-                        val tNow = System.currentTimeMillis()
-                        throwDispatchedAtMs = tNow
-                        postThrowWaitUntilMs = tNow + 950L
-                        calibrator.onShotDispatched(ballAtThrow, hoopAtThrow, tNow)
+                        recordDispatchedThrow(
+                            ball = ballAtThrow,
+                            hoop = hoopAtThrow,
+                            hoopAngleDeg = stabilized.hoopAngleDeg,
+                            recommendedArcHeight = stabilized.recommendedArcHeight,
+                            waitMs = 1280L
+                        )
                     }
                     recentAutoSamples.clear()
                     recentSampleTimesMs.clear()
@@ -727,19 +1052,18 @@ class OverlayGuideService : Service() {
         var targetHoopX = samples.sumOf { it.hoopX.toDouble() }.toFloat() / n
         var targetHoopY = samples.sumOf { it.hoopY.toDouble() }.toFloat() / n
 
-        // Detect oscillating/moving hoops and predict exact position at ball-arrival time (~0.75..1.05s ahead)
+        // Detect oscillating/moving hoops and predict exact position at ball-arrival time (~0.75..1.08s ahead)
         if (timestampsMs.size >= 2) {
             val dtSec = ((timestampsMs.last() - timestampsMs[timestampsMs.size - 2]) / 1000f)
                 .coerceIn(0.08f, 0.8f)
             val dx = latest.hoopX - prev.hoopX
             val dy = latest.hoopY - prev.hoopY
-            val hoopShift = kotlin.math.hypot(dx.toDouble(), dy.toDouble()).toFloat()
+            val hoopShift = hypot(dx.toDouble(), dy.toDouble()).toFloat()
             if (hoopShift in 0.010f..0.085f) {
-                val shotDist = kotlin.math.hypot(
+                val shotDist = hypot(
                     (latest.hoopX - avgBallX).toDouble(),
                     (latest.hoopY - avgBallY).toDouble()
                 ).toFloat()
-                // Delay + 3-stage gesture (~0.45s) + mid-flight arrival (~0.45..0.68s)
                 val leadSec = (0.74f + shotDist * 0.45f).coerceIn(0.75f, 1.08f)
                 targetHoopX = bounceClamp(latest.hoopX + (dx / dtSec) * leadSec, 0.13f, 0.87f)
                 targetHoopY = bounceClamp(latest.hoopY + (dy / dtSec) * leadSec, 0.14f, 0.82f)
@@ -827,6 +1151,7 @@ class OverlayGuideService : Service() {
 
     override fun onDestroy() {
         autoScanJob?.cancel()
+        learnJob?.cancel()
         activeScanJob?.cancel()
         serviceScope.cancel()
         calibrator.resetSession()

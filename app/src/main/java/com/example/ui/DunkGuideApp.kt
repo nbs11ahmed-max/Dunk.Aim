@@ -74,6 +74,7 @@ fun DunkGuideApp(
     onTriggerQuickScan: () -> Unit
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val learnedProfile by viewModel.learnedProfile.collectAsStateWithLifecycle()
     val runtimeState by viewModel.runtimeState.collectAsStateWithLifecycle()
     val isAutoThrowReady by viewModel.isAutoThrowReady.collectAsStateWithLifecycle()
     val screenshotState by viewModel.screenshotState.collectAsStateWithLifecycle()
@@ -164,6 +165,7 @@ fun DunkGuideApp(
                                 isAutoThrowReady = isAutoThrowReady,
                                 runtimeState = runtimeState,
                                 settings = settings,
+                                learnedProfile = learnedProfile,
                                 onRequestOverlayPermission = onRequestOverlayPermission,
                                 onRequestNotificationPermission = onRequestNotificationPermission,
                                 onOpenAccessibilitySettings = onOpenAccessibilitySettings,
@@ -173,6 +175,7 @@ fun DunkGuideApp(
                                 onToggleAutoScan = viewModel::updateAutoScanEnabled,
                                 onAutoScanMaxCountChange = viewModel::updateAutoScanMaxCount,
                                 onToggleAutoThrow = viewModel::updateAutoThrowEnabled,
+                                onToggleLearningMode = viewModel::updateLearningModeEnabled,
                                 onToggleOfflineBeast = { offline ->
                                     viewModel.updateDetectionEngineMode(
                                         if (offline) DetectionEngineMode.SHAPE_ONLY else DetectionEngineMode.HYBRID
@@ -182,6 +185,7 @@ fun DunkGuideApp(
 
                             DunkGuideTab.CALIBRATION -> CalibrationLabScreen(
                                 settings = settings,
+                                learnedProfile = learnedProfile,
                                 onGravityChange = viewModel::updateGravityScale,
                                 onPullBackChange = viewModel::updatePullBackMultiplier,
                                 onThrowPowerChange = viewModel::updateThrowPowerScale,
@@ -192,6 +196,7 @@ fun DunkGuideApp(
                                 onDetectionModeChange = viewModel::updateDetectionEngineMode,
                                 onShowPullBackChange = viewModel::updateShowPullBackGuide,
                                 onShowReticleChange = viewModel::updateShowLandingReticle,
+                                onResetLearnedProfile = viewModel::resetLearnedProfile,
                                 onResetDefaults = viewModel::resetDefaults,
                                 onBackToHome = { currentTab = DunkGuideTab.CONTROL }
                             )

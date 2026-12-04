@@ -2,67 +2,150 @@ package com.example.physics
 
 import kotlin.math.abs
 import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.sqrt
 
 enum class ShotOutcome {
     NONE,
     SCORED,
     MISSED_SHORT,
     MISSED_LONG,
+    MISSED_RIM_BOUNCE,
+    MISSED_FALL_LOST,
     MISSED_UNKNOWN
 }
 
 data class CalibrationUpdate(
     val outcome: ShotOutcome,
     val newPowerMultiplier: Float,
-    val streak: Int
+    val newArcScale: Float,
+    val streak: Int,
+    val updatedProfile: LearnedCalibrationProfile,
+    val noteAr: String = ""
+)
+
+data class HumanLearningUpdate(
+    val learned: Boolean,
+    val updatedProfile: LearnedCalibrationProfile,
+    val noteAr: String
 )
 
 /**
- * Closed-loop shot-outcome calibrator that tracks whether each auto-throw scored or missed
- * (fell short vs overshot) on the current device and automatically tunes session power
- * so throws stay dialed-in across varying screen densities and Dunk Shot updates.
+ * Persistent closed-loop shot calibrator and offline human-play learner:
+ * 1. Tracks thrown shots in real time—including rapid downward falls off-screen when a shot misses
+ *    and triggers Game Over—to diagnose whether the shot was short, long, or rim-bounced.
+ * 2. Adjusts near / mid / far distance-band power multipliers and arc clearance persistently.
+ * 3. Analyzes successful human shots in Learn Mode to adopt the player's own winning arc height.
  */
 class ShotFeedbackCalibrator {
 
     private data class ActiveShot(
         val ball: NormalizedPoint,
         val hoop: NormalizedPoint,
+        val isoDist: Float,
+        val expectedApexY: Float,
         val dispatchedAtMs: Long
     )
 
     private var activeShot: ActiveShot? = null
     private val flightSamples = mutableListOf<NormalizedPoint>()
+    private var lastAdjustmentBandPower = 1.0f
 
-    var sessionPowerMultiplier: Float = 1.0f
+    var currentProfile: LearnedCalibrationProfile = LearnedCalibrationProfile()
         private set
+
+    val sessionPowerMultiplier: Float
+        get() = lastAdjustmentBandPower
 
     var consecutiveScores: Int = 0
         private set
 
-    fun onShotDispatched(ball: NormalizedPoint, hoop: NormalizedPoint, nowMs: Long = System.currentTimeMillis()) {
-        activeShot = ActiveShot(ball = ball, hoop = hoop, dispatchedAtMs = nowMs)
+    fun hasActiveShot(): Boolean = activeShot != null
+
+    fun activeShotAgeMs(nowMs: Long = System.currentTimeMillis()): Long =
+        activeShot?.let { nowMs - it.dispatchedAtMs } ?: 0L
+
+    fun syncFromStorage(profile: LearnedCalibrationProfile) {
+        currentProfile = profile
+        lastAdjustmentBandPower = profile.midPowerScale
+    }
+
+    fun onShotDispatched(
+        ball: NormalizedPoint,
+        hoop: NormalizedPoint,
+        nowMs: Long = System.currentTimeMillis(),
+        aspectRatio: Float = 9f / 16f,
+        expectedApexY: Float = (minOf(ball.y, hoop.y) - 0.18f).coerceAtLeast(0.085f)
+    ) {
+        val isoDx = (hoop.x - ball.x) * aspectRatio.coerceIn(0.35f, 2.5f)
+        val isoDy = hoop.y - ball.y
+        val isoDist = sqrt(isoDx * isoDx + isoDy * isoDy).coerceAtLeast(0.05f)
+        activeShot = ActiveShot(
+            ball = ball,
+            hoop = hoop,
+            isoDist = isoDist,
+            expectedApexY = expectedApexY,
+            dispatchedAtMs = nowMs
+        )
+        lastAdjustmentBandPower = currentProfile.powerForDistance(isoDist)
         flightSamples.clear()
     }
 
     fun recordFlightSample(point: NormalizedPoint) {
         if (activeShot == null) return
-        if (flightSamples.size < 12) {
+        if (flightSamples.size < 18) {
             flightSamples.add(point)
         }
     }
 
+    /**
+     * Detects when the ball drops fast downward past both hoops toward the bottom of the screen,
+     * which in Dunk Shot immediately precedes the ball disappearing into Game Over.
+     */
+    fun isRapidDownwardFall(): Boolean {
+        val shot = activeShot ?: return false
+        if (flightSamples.size < 2) return false
+        val latest = flightSamples.last()
+        val prev = flightSamples[flightSamples.size - 2]
+        val dy = latest.y - prev.y
+        val lowFloor = max(shot.ball.y, shot.hoop.y) + 0.085f
+        return (latest.y >= lowFloor || latest.y >= 0.80f) && dy > 0.015f
+    }
+
     fun resetSession() {
+        // Preserve long-term learned profile; clear only transient in-flight state and current streak
         activeShot = null
         flightSamples.clear()
-        sessionPowerMultiplier = 1.0f
         consecutiveScores = 0
     }
 
-    fun onNextBallSettled(newBall: NormalizedPoint): CalibrationUpdate {
+    /**
+     * Called as soon as the thrown ball drops fast downward and disappears off-screen (Game Over).
+     * Diagnoses short vs long vs rim bounce from pre-fall flight samples and updates the matching band.
+     */
+    fun onBallLostFalling(): CalibrationUpdate {
         val shot = activeShot ?: return CalibrationUpdate(
             outcome = ShotOutcome.NONE,
-            newPowerMultiplier = sessionPowerMultiplier,
-            streak = consecutiveScores
+            newPowerMultiplier = lastAdjustmentBandPower,
+            newArcScale = currentProfile.learnedArcScale,
+            streak = consecutiveScores,
+            updatedProfile = currentProfile
+        )
+        activeShot = null
+        consecutiveScores = 0
+        return applyMissDiagnostics(shot, preferFallFallback = true)
+    }
+
+    fun onNextBallSettled(
+        newBall: NormalizedPoint,
+        nowMs: Long = System.currentTimeMillis()
+    ): CalibrationUpdate {
+        val shot = activeShot ?: return CalibrationUpdate(
+            outcome = ShotOutcome.NONE,
+            newPowerMultiplier = lastAdjustmentBandPower,
+            newArcScale = currentProfile.learnedArcScale,
+            streak = consecutiveScores,
+            updatedProfile = currentProfile
         )
         activeShot = null
 
@@ -71,25 +154,117 @@ class ShotFeedbackCalibrator {
             (newBall.y - shot.ball.y).toDouble()
         ).toFloat()
 
-        // In Dunk Shot, the source hoop only shifts when the ball scores and the camera pans.
-        // If the settled ball is right back in the original source hoop, the shot missed.
+        val elapsedMs = nowMs - shot.dispatchedAtMs
+
+        // If the ball took > 4.2s to settle (e.g. player restarted manually after a menu screen),
+        // don't falsely treat the new round's ball location as a score.
+        if (elapsedMs > 4200L) {
+            consecutiveScores = 0
+            flightSamples.clear()
+            return CalibrationUpdate(
+                outcome = ShotOutcome.MISSED_UNKNOWN,
+                newPowerMultiplier = currentProfile.powerForDistance(shot.isoDist),
+                newArcScale = currentProfile.learnedArcScale,
+                streak = 0,
+                updatedProfile = currentProfile
+            )
+        }
+
+        // In Dunk Shot, the settled ball shifts cleanly >= 0.068f only when the ball scored & camera panned
         if (distFromOldBall >= 0.068f) {
             consecutiveScores++
+            currentProfile = currentProfile.copy(
+                totalAutoScores = currentProfile.totalAutoScores + 1
+            )
+            lastAdjustmentBandPower = currentProfile.powerForDistance(shot.isoDist)
             flightSamples.clear()
             return CalibrationUpdate(
                 outcome = ShotOutcome.SCORED,
-                newPowerMultiplier = sessionPowerMultiplier,
-                streak = consecutiveScores
+                newPowerMultiplier = lastAdjustmentBandPower,
+                newArcScale = currentProfile.learnedArcScale,
+                streak = consecutiveScores,
+                updatedProfile = currentProfile,
+                noteAr = if (consecutiveScores >= 2) "سلسلة ناجحة: $consecutiveScores ⚡" else "رمية ناجحة ✓"
             )
         }
 
         consecutiveScores = 0
+        return applyMissDiagnostics(shot, preferFallFallback = false)
+    }
+
+    /**
+     * Offline Learning from Human Play: inspects a ball trajectory that actually SCORED when thrown
+     * manually by the player, extracts the peak arc height ratio relative to baseline physics,
+     * and smoothly adapts learnedArcScale for all future manual guides & auto-throws.
+     */
+    fun learnFromHumanShot(
+        startBall: NormalizedPoint,
+        targetHoop: NormalizedPoint,
+        hoopAngleDeg: Float,
+        recommendedArcHeight: Float,
+        humanSamples: List<NormalizedPoint>,
+        settings: OverlaySettings,
+        aspectRatio: Float
+    ): HumanLearningUpdate {
+        if (humanSamples.size < 3) {
+            return HumanLearningUpdate(
+                learned = false,
+                updatedProfile = currentProfile,
+                noteAr = "نقاط المسار غير كافية للتعلّم — العب الرمية التالية"
+            )
+        }
+
+        // Reject wild multi-wall trick bounces (x touching screen margins repeatedly)
+        val touchedExtremeWall = humanSamples.any { it.x <= 0.045f || it.x >= 0.955f }
+        if (touchedExtremeWall) {
+            return HumanLearningUpdate(
+                learned = false,
+                updatedProfile = currentProfile,
+                noteAr = "رمية ارتداد جانبي — لن تغيّر القوس الأساسي"
+            )
+        }
+
+        val baseline = TrajectorySolver.solve(
+            ball = startBall,
+            hoop = targetHoop,
+            hoopAngleDeg = hoopAngleDeg,
+            settings = settings,
+            recommendedArcHeight = recommendedArcHeight,
+            aspectRatio = aspectRatio,
+            sampleCount = 24,
+            learnedProfile = LearnedCalibrationProfile() // uncalibrated baseline
+        )
+
+        val observedMinY = minOf(startBall.y, humanSamples.minOf { it.y })
+        val observedRise = (startBall.y - observedMinY).coerceAtLeast(0.03f)
+        val baselineRise = (startBall.y - baseline.apexPoint.y).coerceAtLeast(0.03f)
+
+        val arcRatio = (observedRise / baselineRise).coerceIn(0.72f, 1.38f)
+        val blendedArc = (currentProfile.learnedArcScale * 0.72f + arcRatio * 0.28f)
+            .coerceIn(0.72f, 1.38f)
+
+        currentProfile = currentProfile.copy(
+            learnedArcScale = blendedArc,
+            humanShotsLearned = currentProfile.humanShotsLearned + 1
+        )
+        return HumanLearningUpdate(
+            learned = true,
+            updatedProfile = currentProfile,
+            noteAr = "تعلّم من رميتك 🎓 (#${currentProfile.humanShotsLearned}) • القوس ${String.format("%.2f", blendedArc)}x"
+        )
+    }
+
+    private fun applyMissDiagnostics(
+        shot: ActiveShot,
+        preferFallFallback: Boolean
+    ): CalibrationUpdate {
         val dxTarget = shot.hoop.x - shot.ball.x
-        var outcome = ShotOutcome.MISSED_UNKNOWN
+        var outcome = if (preferFallFallback) ShotOutcome.MISSED_FALL_LOST else ShotOutcome.MISSED_UNKNOWN
+        var powerFactor = 1.0f
+        var arcFactor = 1.0f
 
         if (flightSamples.isNotEmpty() && abs(dxTarget) >= 0.06f) {
             val goingRight = dxTarget > 0f
-            // Measure maximum horizontal progress toward (and potentially past) target hoop center
             val maxProgress = flightSamples.maxOf { sample ->
                 (sample.x - shot.ball.x) / dxTarget
             }
@@ -98,27 +273,78 @@ class ShotFeedbackCalibrator {
                 else sample.x < shot.hoop.x - 0.035f
             }
 
-            if (overshotSide || maxProgress > 1.12f) {
+            if (overshotSide || maxProgress > 1.10f) {
                 outcome = ShotOutcome.MISSED_LONG
-                sessionPowerMultiplier = (sessionPowerMultiplier * 0.92f).coerceIn(0.72f, 1.38f)
-            } else if (maxProgress < 0.88f) {
+                powerFactor = 0.92f
+            } else if (maxProgress < 0.90f) {
                 outcome = ShotOutcome.MISSED_SHORT
-                sessionPowerMultiplier = (sessionPowerMultiplier * 1.09f).coerceIn(0.72f, 1.38f)
+                powerFactor = 1.09f
+            } else {
+                // Reached rim horizontal zone (~0.90..1.10) then bounced off and dropped!
+                outcome = ShotOutcome.MISSED_RIM_BOUNCE
+                val minYReached = flightSamples.minOf { it.y }
+                if (minYReached > shot.expectedApexY + 0.035f) {
+                    // Too flat into front rim -> lift arc and slight power boost
+                    arcFactor = 1.06f
+                    powerFactor = 1.03f
+                } else {
+                    // Struck back rim slightly hard -> trim power gently
+                    powerFactor = 0.96f
+                }
             }
         } else if (flightSamples.isNotEmpty()) {
-            // Nearly vertical shot (small dx): inspect highest point reached vs hoop.y
             val minYReached = flightSamples.minOf { it.y }
             if (minYReached > shot.hoop.y + 0.02f) {
                 outcome = ShotOutcome.MISSED_SHORT
-                sessionPowerMultiplier = (sessionPowerMultiplier * 1.09f).coerceIn(0.72f, 1.38f)
+                powerFactor = 1.09f
+            } else if (preferFallFallback) {
+                outcome = ShotOutcome.MISSED_FALL_LOST
+                powerFactor = 1.06f
             }
+        } else if (preferFallFallback) {
+            // Disappeared immediately before flight samples caught up -> usually short/steep
+            outcome = ShotOutcome.MISSED_FALL_LOST
+            powerFactor = 1.06f
         }
 
+        val updatedBandPower = updateBandPower(shot.isoDist, powerFactor)
+        val updatedArc = (currentProfile.learnedArcScale * arcFactor).coerceIn(0.72f, 1.38f)
+
+        if (powerFactor != 1.0f || arcFactor != 1.0f) {
+            currentProfile = withBandPower(shot.isoDist, updatedBandPower).copy(
+                learnedArcScale = updatedArc,
+                totalAutoCorrections = currentProfile.totalAutoCorrections + 1
+            )
+        }
+        lastAdjustmentBandPower = updatedBandPower
         flightSamples.clear()
+
+        val note = when (outcome) {
+            ShotOutcome.MISSED_SHORT -> "قصيرة ❌ — رفع القوة وحفظها (${String.format("%.2f", updatedBandPower)}x)"
+            ShotOutcome.MISSED_LONG -> "طويلة ❌ — خفض القوة وحفظها (${String.format("%.2f", updatedBandPower)}x)"
+            ShotOutcome.MISSED_RIM_BOUNCE -> "ارتدت من الحلقة ❌ — تعديل القوس والقوة تلقائياً"
+            ShotOutcome.MISSED_FALL_LOST -> "سقوط الكرة ❌ — تصحيح تلقائي (${String.format("%.2f", updatedBandPower)}x)"
+            else -> "تم رصد الإخفاق وإعادة الضبط"
+        }
+
         return CalibrationUpdate(
             outcome = outcome,
-            newPowerMultiplier = sessionPowerMultiplier,
-            streak = consecutiveScores
+            newPowerMultiplier = updatedBandPower,
+            newArcScale = updatedArc,
+            streak = 0,
+            updatedProfile = currentProfile,
+            noteAr = note
         )
+    }
+
+    private fun updateBandPower(isoDist: Float, factor: Float): Float {
+        val prev = currentProfile.powerForDistance(isoDist)
+        return (prev * factor).coerceIn(0.68f, 1.42f)
+    }
+
+    private fun withBandPower(isoDist: Float, newValue: Float): LearnedCalibrationProfile = when {
+        isoDist < 0.36f -> currentProfile.copy(nearPowerScale = newValue)
+        isoDist <= 0.54f -> currentProfile.copy(midPowerScale = newValue)
+        else -> currentProfile.copy(farPowerScale = newValue)
     }
 }

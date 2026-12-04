@@ -52,6 +52,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.physics.DetectionEngineMode
+import com.example.physics.LearnedCalibrationProfile
 import com.example.physics.NormalizedPoint
 import com.example.physics.OverlaySettings
 import com.example.physics.TrajectoryColorOption
@@ -60,6 +61,7 @@ import com.example.ui.theme.CourtCard
 import com.example.ui.theme.CourtCardElevated
 import com.example.ui.theme.CourtOutline
 import com.example.ui.theme.CyberCyan
+import com.example.ui.theme.MatrixGreen
 import com.example.ui.theme.MidnightCourt
 import com.example.ui.theme.NeonOrange
 import kotlin.math.cos
@@ -69,6 +71,7 @@ import kotlin.math.sin
 @Composable
 fun CalibrationLabScreen(
     settings: OverlaySettings,
+    learnedProfile: LearnedCalibrationProfile,
     onGravityChange: (Float) -> Unit,
     onPullBackChange: (Float) -> Unit,
     onThrowPowerChange: (Float) -> Unit,
@@ -79,6 +82,7 @@ fun CalibrationLabScreen(
     onDetectionModeChange: (DetectionEngineMode) -> Unit,
     onShowPullBackChange: (Boolean) -> Unit,
     onShowReticleChange: (Boolean) -> Unit,
+    onResetLearnedProfile: () -> Unit,
     onResetDefaults: () -> Unit,
     onBackToHome: () -> Unit,
     modifier: Modifier = Modifier
@@ -132,6 +136,7 @@ fun CalibrationLabScreen(
                         hoop = previewHoop,
                         hoopAngleDeg = previewHoopAngle,
                         settings = settings,
+                        learnedProfile = learnedProfile,
                         onMoveBall = { previewBall = it },
                         onMoveHoop = { previewHoop = it }
                     )
@@ -345,6 +350,45 @@ fun CalibrationLabScreen(
                 }
             }
 
+            // Persistent Learned Memory Card
+            Card(
+                colors = CardDefaults.cardColors(containerColor = CourtCard),
+                border = BorderStroke(1.dp, CyberCyan.copy(alpha = 0.35f)),
+                shape = MaterialTheme.shapes.large
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "ذاكرة التعلّم والتصحيح التلقائي (محفوظة أوفلاين)",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = CyberCyan
+                    )
+                    Text(
+                        text = "قوس اللعب المُتعلَّم: ${String.format("%.2f", learnedProfile.learnedArcScale)}x  •  قوة القريب: ${String.format("%.2f", learnedProfile.nearPowerScale)}x  •  المتوسط: ${String.format("%.2f", learnedProfile.midPowerScale)}x  •  البعيد: ${String.format("%.2f", learnedProfile.farPowerScale)}x",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "رمياتك الناجحة المتعلَّمة: ${learnedProfile.humanShotsLearned}  •  أهداف التلقائي: ${learnedProfile.totalAutoScores}  •  تصحيحات السقوط: ${learnedProfile.totalAutoCorrections}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MatrixGreen
+                    )
+                    OutlinedButton(
+                        onClick = onResetLearnedProfile,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("reset_learned_memory_button"),
+                        border = BorderStroke(1.dp, CyberCyan.copy(alpha = 0.45f))
+                    ) {
+                        Icon(Icons.Default.RestartAlt, contentDescription = null)
+                        Spacer(modifier = Modifier.size(8.dp))
+                        Text("تصفير ذاكرة التعلّم والبدء من جديد")
+                    }
+                }
+            }
+
             Spacer(modifier = Modifier.height(16.dp))
         }
     }
@@ -356,6 +400,7 @@ private fun InteractiveTrajectoryPreview(
     hoop: NormalizedPoint,
     hoopAngleDeg: Float,
     settings: OverlaySettings,
+    learnedProfile: LearnedCalibrationProfile,
     onMoveBall: (NormalizedPoint) -> Unit,
     onMoveHoop: (NormalizedPoint) -> Unit
 ) {
@@ -424,7 +469,8 @@ private fun InteractiveTrajectoryPreview(
                 hoopAngleDeg = hoopAngleDeg,
                 settings = settings,
                 aspectRatio = w / h,
-                sampleCount = 32
+                sampleCount = 32,
+                learnedProfile = learnedProfile
             )
 
             val arcColor = settings.colorOption.composeColor.copy(alpha = settings.lineOpacity)

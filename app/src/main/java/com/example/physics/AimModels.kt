@@ -50,6 +50,25 @@ data class AimDetectionResult(
     val shotNote: String
 )
 
+data class LearnedCalibrationProfile(
+    val nearPowerScale: Float = 1.0f,
+    val midPowerScale: Float = 1.0f,
+    val farPowerScale: Float = 1.0f,
+    val learnedArcScale: Float = 1.0f,
+    val totalAutoScores: Int = 0,
+    val totalAutoCorrections: Int = 0,
+    val humanShotsLearned: Int = 0
+) {
+    fun powerForDistance(isoDist: Float): Float = when {
+        isoDist < 0.36f -> nearPowerScale
+        isoDist <= 0.54f -> midPowerScale
+        else -> farPowerScale
+    }.coerceIn(0.68f, 1.42f)
+
+    fun averagePowerScale(): Float =
+        ((nearPowerScale + midPowerScale + farPowerScale) / 3f).coerceIn(0.68f, 1.42f)
+}
+
 data class OverlaySettings(
     val gravityScale: Float = 1.0f,
     val pullBackMultiplier: Float = 1.0f,
@@ -61,6 +80,7 @@ data class OverlaySettings(
     val autoScanMaxCount: Int = 2, // 0 = continuous, 1..10 = exact scan passes before locking
     val detectionEngineMode: DetectionEngineMode = DetectionEngineMode.HYBRID,
     val autoThrowEnabled: Boolean = false,
+    val learningModeEnabled: Boolean = false,
     val throwPowerScale: Float = 1.0f,
     val showPullBackGuide: Boolean = false,
     val showLandingReticle: Boolean = true

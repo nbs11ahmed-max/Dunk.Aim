@@ -139,7 +139,8 @@ class TrajectoryOverlayView(
             settings = settings,
             recommendedArcHeight = snapshot.recommendedArcHeight,
             aspectRatio = screenW / screenH,
-            sampleCount = 34
+            sampleCount = 34,
+            learnedProfile = snapshot.learnedProfile
         )
 
         // 1. Build parabolic curve path
@@ -232,6 +233,10 @@ class TrajectoryOverlayView(
             snapshot.isScanning -> "جاري تحليل الشاشة بالذكاء الاصطناعي..."
             snapshot.isManualEditMode -> "اسحب دائرة الكرة والسلة ثم اضغط قفل"
             snapshot.lastError != null -> "تعذر التحليل: ${snapshot.lastError}"
+            settings.learningModeEnabled -> {
+                val learnedCount = snapshot.learnedProfile.humanShotsLearned
+                "🎓 يتعلّم من لعبك ($learnedCount رمية) • قوس ${String.format("%.2f", snapshot.learnedProfile.learnedArcScale)}x"
+            }
             snapshot.gameDetected -> {
                 val confPct = (snapshot.confidence * 100).toInt()
                 val speedTxt = snapshot.lastScanDurationMs?.let { " • ${it}ms" } ?: ""

@@ -23,6 +23,7 @@ class FloatingControlView(
     private val onToggleAutoClick: () -> Unit,
     private val onThrowClick: () -> Unit,
     private val onThrowLongClick: () -> Unit,
+    private val onToggleLearnClick: () -> Unit,
     private val onToggleEditClick: () -> Unit,
     private val onToggleCollapseClick: () -> Unit,
     private val onToggleVisibilityClick: () -> Unit,
@@ -42,6 +43,7 @@ class FloatingControlView(
     private val scanProgress: ProgressBar
     private val autoButton: TextView
     private val throwButton: TextView
+    private val learnButton: TextView
     private val editButton: TextView
     private val collapseButton: ImageButton
     private val lineToggleButton: TextView
@@ -123,6 +125,13 @@ class FloatingControlView(
             }
         }
         expandedContainer.addView(throwButton, marginParams())
+
+        // Offline Human-Play Learning toggle ("يتعلم من لعبي")
+        learnButton = createPillButton("تعلّم", 0xFF232C3D.toInt(), 0xFFD1C4E9.toInt()).apply {
+            contentDescription = "تفعيل وضع التعلّم من لعبك أوفلاين"
+            setOnClickListener { onToggleLearnClick() }
+        }
+        expandedContainer.addView(learnButton, marginParams())
 
         // Manual edit toggle
         editButton = createPillButton("تعديل", 0xFF232C3D.toInt(), 0xFFF4F7FB.toInt()).apply {
@@ -263,6 +272,16 @@ class FloatingControlView(
             throwButton.text = if (throwReady) "رمي" else "تفعيل رمي"
             throwButton.background = pillDrawable(0xFF1E2B38.toInt())
             throwButton.setTextColor(0xFF00E5FF.toInt())
+        }
+
+        if (settings.learningModeEnabled) {
+            learnButton.text = "يتعلّم 🎓"
+            learnButton.background = pillDrawable(0xFF6A1B9A.toInt())
+            learnButton.setTextColor(0xFFFFFFFF.toInt())
+        } else {
+            learnButton.text = "تعلّم"
+            learnButton.background = pillDrawable(0xFF232C3D.toInt())
+            learnButton.setTextColor(0xFFD1C4E9.toInt())
         }
 
         if (snapshot.isManualEditMode) {

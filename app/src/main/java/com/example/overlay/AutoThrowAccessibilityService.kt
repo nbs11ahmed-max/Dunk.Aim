@@ -9,6 +9,7 @@ import android.util.Log
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import com.example.data.OverlayRuntimeState
+import com.example.physics.LearnedCalibrationProfile
 import com.example.physics.OverlaySettings
 import com.example.physics.TrajectorySolver
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -32,6 +33,7 @@ class AutoThrowAccessibilityService : AccessibilityService() {
             context: Context,
             settings: OverlaySettings,
             sessionPowerMultiplier: Float = 1.0f,
+            learnedProfile: LearnedCalibrationProfile = OverlayRuntimeState.state.value.learnedProfile,
             onCompleted: (Boolean) -> Unit
         ): Boolean {
             val service = instance ?: return false
@@ -40,7 +42,12 @@ class AutoThrowAccessibilityService : AccessibilityService() {
                 OverlayRuntimeState.setError("حدد السلة أولاً قبل الرمي التلقائي")
                 return false
             }
-            return service.dispatchThrowGesture(settings, sessionPowerMultiplier, onCompleted)
+            return service.dispatchThrowGesture(
+                settings = settings,
+                sessionPowerMultiplier = sessionPowerMultiplier,
+                learnedProfile = learnedProfile,
+                onCompleted = onCompleted
+            )
         }
     }
 
@@ -89,6 +96,7 @@ class AutoThrowAccessibilityService : AccessibilityService() {
     private fun dispatchThrowGesture(
         settings: OverlaySettings,
         sessionPowerMultiplier: Float,
+        learnedProfile: LearnedCalibrationProfile,
         onCompleted: (Boolean) -> Unit
     ): Boolean {
         val snapshot = OverlayRuntimeState.state.value
@@ -102,7 +110,8 @@ class AutoThrowAccessibilityService : AccessibilityService() {
             recommendedArcHeight = snapshot.recommendedArcHeight,
             aspectRatio = screenW / screenH,
             sampleCount = 24,
-            sessionPowerMultiplier = sessionPowerMultiplier
+            sessionPowerMultiplier = sessionPowerMultiplier,
+            learnedProfile = learnedProfile
         )
 
         val rawDx = solution.swipeDragNormX * screenW

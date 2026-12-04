@@ -23,7 +23,8 @@ object TrajectorySolver {
         recommendedArcHeight: Float = 0.85f,
         aspectRatio: Float = 9f / 16f,
         sampleCount: Int = 36,
-        sessionPowerMultiplier: Float = 1.0f
+        sessionPowerMultiplier: Float = 1.0f,
+        learnedProfile: LearnedCalibrationProfile = LearnedCalibrationProfile()
     ): TrajectorySolution {
         val safeAspect = aspectRatio.coerceIn(0.35f, 2.5f)
         val clampedBallX = ball.x.coerceIn(0.03f, 0.97f)
@@ -50,10 +51,11 @@ object TrajectorySolver {
             (dx < -0.02f && sin(tiltRad) < -0.06f)
         val tiltBoost = if (tiltsAwayFromBall) 1.16f else 1.0f
 
-        // Steep clean-swish arc clearance: maximizes rim entry window (60-75 deg) and clears backboards
+        // Steep clean-swish arc clearance: combines geometric context, user setting, and learned player arc style
         val rawArcLift = (0.122f + dist * 0.34f) *
             recommendedArcHeight.coerceIn(0.45f, 1.45f) *
             settings.gravityScale.coerceIn(0.55f, 1.85f) *
+            learnedProfile.learnedArcScale.coerceIn(0.72f, 1.38f) *
             tiltBoost
 
         // Keep apex safely inside visible playfield (below top HUD bar at ~0.08f)
@@ -111,9 +113,13 @@ object TrajectorySolver {
         )
 
         // Calibrated finger-swipe vector in screen-normalized coordinates (opposite to launch velocity):
-        // Includes 0.012f slingshot deadzone compensation so close/downward shots don't fall short,
-        // multiplied by calibrated 0.123f curve + user/adaptive power scales.
-        val combinedPowerScale = (settings.throwPowerScale * sessionPowerMultiplier).coerceIn(0.55f, 1.85f)
+        // Uses distance-band learned power when learnedProfile is provided, or sessionPowerMultiplier override.
+        val bandScale = if (sessionPowerMultiplier != 1.0f) {
+            sessionPowerMultiplier
+        } else {
+            learnedProfile.powerForDistance(dist)
+        }
+        val combinedPowerScale = (settings.throwPowerScale * bandScale).coerceIn(0.55f, 1.85f)
         val swipeDistanceIso = (0.012f + vMag * 0.123f * combinedPowerScale)
             .coerceIn(0.072f, 0.255f)
         val swipeDragNormX = -((vx0 / vMag) * swipeDistanceIso) / safeAspect

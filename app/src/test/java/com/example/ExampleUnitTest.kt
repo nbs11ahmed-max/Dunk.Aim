@@ -57,15 +57,16 @@ class ExampleUnitTest {
 
         // 1. Score shifts the settled ball position significantly
         calibrator.onShotDispatched(startBall, targetHoop, nowMs = 1000L)
-        val scoredUpdate = calibrator.onNextBallSettled(NormalizedPoint(0.24f, 0.56f))
+        val scoredUpdate = calibrator.onNextBallSettled(NormalizedPoint(0.24f, 0.56f), nowMs = 2100L)
         assertEquals(ShotOutcome.SCORED, scoredUpdate.outcome)
         assertEquals(1, scoredUpdate.streak)
+        assertEquals(1, calibrator.currentProfile.totalAutoScores)
         assertEquals(1.0f, calibrator.sessionPowerMultiplier, 0.001f)
 
         // 2. Short miss: flight samples fall short of targetHoop.x, ball stays near startBall
         calibrator.onShotDispatched(startBall, targetHoop, nowMs = 2000L)
         calibrator.recordFlightSample(NormalizedPoint(0.62f, 0.48f))
-        val shortUpdate = calibrator.onNextBallSettled(NormalizedPoint(0.263f, 0.682f))
+        val shortUpdate = calibrator.onNextBallSettled(NormalizedPoint(0.263f, 0.682f), nowMs = 3100L)
         assertEquals(ShotOutcome.MISSED_SHORT, shortUpdate.outcome)
         assertEquals(0, shortUpdate.streak)
         assertTrue(calibrator.sessionPowerMultiplier > 1.05f)
@@ -74,9 +75,91 @@ class ExampleUnitTest {
         val beforeLong = calibrator.sessionPowerMultiplier
         calibrator.onShotDispatched(startBall, targetHoop, nowMs = 3000L)
         calibrator.recordFlightSample(NormalizedPoint(0.86f, 0.42f))
-        val longUpdate = calibrator.onNextBallSettled(NormalizedPoint(0.258f, 0.679f))
+        val longUpdate = calibrator.onNextBallSettled(NormalizedPoint(0.258f, 0.679f), nowMs = 4100L)
         assertEquals(ShotOutcome.MISSED_LONG, longUpdate.outcome)
         assertTrue(calibrator.sessionPowerMultiplier < beforeLong)
+    }
+
+    @Test
+    fun shotFeedbackCalibrator_detectsRapidFallAndDisappearanceMissAndPreservesMemory() {
+        val calibrator = ShotFeedbackCalibrator()
+        val nearBall = NormalizedPoint(0.30f, 0.64f)
+        val nearHoop = NormalizedPoint(0.62f, 0.50f) // near band (< 0.36 isoDist)
+
+        calibrator.onShotDispatched(nearBall, nearHoop, nowMs = 1000L, aspectRatio = 9f / 16f)
+        // Ball flew short of nearHoop.x then dropped fast downward toward bottom of screen
+        calibrator.recordFlightSample(NormalizedPoint(0.46f, 0.44f))
+        calibrator.recordFlightSample(NormalizedPoint(0.52f, 0.62f))
+        calibrator.recordFlightSample(NormalizedPoint(0.54f, 0.83f))
+
+        assertTrue(calibrator.isRapidDownwardFall())
+        val fallUpdate = calibrator.onBallLostFalling()
+        assertEquals(ShotOutcome.MISSED_SHORT, fallUpdate.outcome)
+        assertTrue(fallUpdate.updatedProfile.nearPowerScale > 1.05f)
+        assertEquals(1.0f, fallUpdate.updatedProfile.farPowerScale, 0.001f)
+        assertEquals(1, fallUpdate.updatedProfile.totalAutoCorrections)
+
+        // Resetting session streak must preserve learned long-term profile
+        calibrator.resetSession()
+        assertTrue(calibrator.currentProfile.nearPowerScale > 1.05f)
+        assertEquals(0, calibrator.consecutiveScores)
+    }
+
+    @Test
+    fun shotFeedbackCalibrator_learnsHumanWinningArcWithoutCorruptingOnWallTrick() {
+        val calibrator = ShotFeedbackCalibrator()
+        val startBall = NormalizedPoint(0.25f, 0.72f)
+        val targetHoop = NormalizedPoint(0.75f, 0.42f)
+        val settings = OverlaySettings()
+
+        // Baseline apex for this shot
+        val baselineApexY = TrajectorySolver.solve(
+            ball = startBall,
+            hoop = targetHoop,
+            hoopAngleDeg = 0f,
+            settings = settings,
+            aspectRatio = 9f / 16f
+        ).apexPoint.y
+
+        // Player scores with a significantly higher/steeper arc (lower normalized Y)
+        val higherArcSamples = listOf(
+            NormalizedPoint(0.35f, 0.48f),
+            NormalizedPoint(0.50f, (baselineApexY - 0.08f).coerceAtLeast(0.09f)),
+            NormalizedPoint(0.65f, 0.34f),
+            NormalizedPoint(0.73f, 0.40f)
+        )
+        val learnUpdate = calibrator.learnFromHumanShot(
+            startBall = startBall,
+            targetHoop = targetHoop,
+            hoopAngleDeg = 0f,
+            recommendedArcHeight = 0.88f,
+            humanSamples = higherArcSamples,
+            settings = settings,
+            aspectRatio = 9f / 16f
+        )
+        assertTrue(learnUpdate.learned)
+        assertEquals(1, learnUpdate.updatedProfile.humanShotsLearned)
+        assertTrue(learnUpdate.updatedProfile.learnedArcScale > 1.02f)
+
+        // Side-wall trick shot must be ignored so it doesn't skew normal arc calibration
+        val beforeTrickArc = calibrator.currentProfile.learnedArcScale
+        val wallTrick = listOf(
+            NormalizedPoint(0.12f, 0.50f),
+            NormalizedPoint(0.02f, 0.36f),
+            NormalizedPoint(0.45f, 0.32f),
+            NormalizedPoint(0.72f, 0.41f)
+        )
+        val trickUpdate = calibrator.learnFromHumanShot(
+            startBall = startBall,
+            targetHoop = targetHoop,
+            hoopAngleDeg = 0f,
+            recommendedArcHeight = 0.88f,
+            humanSamples = wallTrick,
+            settings = settings,
+            aspectRatio = 9f / 16f
+        )
+        assertEquals(false, trickUpdate.learned)
+        assertEquals(beforeTrickArc, calibrator.currentProfile.learnedArcScale, 0.0001f)
     }
 
     @Test

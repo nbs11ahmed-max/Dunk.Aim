@@ -1,6 +1,7 @@
 package com.example.data
 
 import com.example.physics.AimDetectionResult
+import com.example.physics.LearnedCalibrationProfile
 import com.example.physics.NormalizedPoint
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -26,7 +27,8 @@ data class OverlayRuntimeSnapshot(
     val scanCount: Int = 0,
     val currentAutoRunPasses: Int = 0,
     val isAutoLocked: Boolean = false,
-    val gameDetected: Boolean = false
+    val gameDetected: Boolean = false,
+    val learnedProfile: LearnedCalibrationProfile = LearnedCalibrationProfile()
 )
 
 object OverlayRuntimeState {
@@ -62,6 +64,19 @@ object OverlayRuntimeState {
 
     fun setThrowInProgress(inProgress: Boolean) {
         _state.update { it.copy(isThrowInProgress = inProgress) }
+    }
+
+    fun updateLearnedProfile(profile: LearnedCalibrationProfile, note: String? = null) {
+        _state.update { current ->
+            current.copy(
+                learnedProfile = profile,
+                shotNote = note ?: current.shotNote
+            )
+        }
+    }
+
+    fun updateShotNote(note: String) {
+        _state.update { it.copy(shotNote = note) }
     }
 
     fun toggleLineVisible() {
