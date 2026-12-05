@@ -15,6 +15,8 @@ import com.example.ai.CoachingChatReply
 import com.example.ai.GameplayVideoLearner
 import com.example.ai.VideoLearningResult
 import com.example.ai.VisionAimAnalyzer
+import com.example.ai.configureAppCheck
+import com.google.firebase.FirebaseApp
 import com.example.data.OverlayRuntimeSnapshot
 import com.example.data.OverlayRuntimeState
 import com.example.data.OverlaySettingsRepository
@@ -229,6 +231,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 stageLabel = "جاري فتح ملف الفيديو..."
             )
             try {
+                ensureFirebaseInitialized()
                 val result = videoLearner.analyzeVideo(
                     uri = uri,
                     settings = settings.value,
@@ -285,6 +288,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         viewModelScope.launch {
             try {
+                ensureFirebaseInitialized()
                 val reply = coachChatAgent.sendCoachingInstruction(
                     userMessage = text,
                     historyTurns = priorHistory,
@@ -467,6 +471,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
 
                 _screenshotState.value = ScreenshotAnalysisUiState.Loading(loadedBitmap)
+                ensureFirebaseInitialized()
                 val startMs = System.currentTimeMillis()
                 val detection = visionAnalyzer.analyzeScreenshot(loadedBitmap)
                 val durationMs = System.currentTimeMillis() - startMs
@@ -505,6 +510,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             resolver.openInputStream(uri)?.use { stream ->
                 BitmapFactory.decodeStream(stream)
             }
+        }
+    }
+
+    private fun ensureFirebaseInitialized() {
+        val ctx = getApplication<Application>().applicationContext
+        if (FirebaseApp.getApps(ctx).isEmpty()) {
+            configureAppCheck(ctx, null)
+        }
+        if (FirebaseApp.getApps(ctx).isEmpty()) {
+            throw IllegalStateException(
+                "إعدادات Firebase غير مضمّنة في نسخة التطبيق المثبتة حالياً — أعد بناء وتحميل الـ APK الجديد بعد التحديث."
+            )
         }
     }
 }
