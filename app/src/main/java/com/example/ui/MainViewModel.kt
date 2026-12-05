@@ -258,9 +258,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val text = rawInput.trim()
         if (text.isEmpty() || _coachChatState.value.isSending) return
 
-        val priorHistory = _coachChatState.value.messages
-            .filter { it.id != "welcome" && !it.isError }
-            .map { CoachTurnHistory(isUser = it.isUser, text = it.text) }
+        val validMessages = _coachChatState.value.messages.filter { it.id != "welcome" && !it.isError }
+        val priorHistory = buildList {
+            var i = 0
+            while (i + 1 < validMessages.size) {
+                val u = validMessages[i]
+                val m = validMessages[i + 1]
+                if (u.isUser && !m.isUser) {
+                    add(CoachTurnHistory(isUser = true, text = u.text))
+                    add(CoachTurnHistory(isUser = false, text = m.text))
+                    i += 2
+                } else {
+                    i += 1
+                }
+            }
+        }
 
         val userMsg = CoachChatMessage(
             id = UUID.randomUUID().toString(),
