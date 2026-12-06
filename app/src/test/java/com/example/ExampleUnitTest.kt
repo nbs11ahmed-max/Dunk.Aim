@@ -1,6 +1,7 @@
 package com.example
 
 import com.example.ai.DunkShotShapeDetector
+import com.example.physics.FreestyleTrickMode
 import com.example.physics.LearnedCalibrationProfile
 import com.example.physics.NormalizedPoint
 import com.example.physics.OverlaySettings
@@ -546,5 +547,73 @@ class ExampleUnitTest {
             learnedProfile = bankRuleProfile
         )
         assertTrue(forcedBank.points.maxOf { it.x } >= 0.90f)
+    }
+
+    @Test
+    fun trajectorySolver_freestyleDoubleWallSkyMoonAndRandomShowWorkCleanly() {
+        val leftBall = NormalizedPoint(0.25f, 0.72f)
+        val rightHoop = NormalizedPoint(0.74f, 0.42f)
+
+        // 1. Double-Wall from left side bounces off Left Wall (<=0.06), crosses to Right Wall (>=0.94), and drops into hoop
+        val doubleWallLeft = TrajectorySolver.solve(
+            ball = leftBall,
+            hoop = rightHoop,
+            hoopAngleDeg = 0f,
+            settings = OverlaySettings(freestyleMode = FreestyleTrickMode.DOUBLE_WALL),
+            aspectRatio = 9f / 16f,
+            sampleCount = 36
+        )
+        assertTrue(doubleWallLeft.points.size >= 55)
+        assertTrue(doubleWallLeft.points.minOf { it.x } <= 0.06f)
+        assertTrue(doubleWallLeft.points.maxOf { it.x } >= 0.94f)
+        assertTrue(doubleWallLeft.apexPoint.y < rightHoop.y)
+        assertEquals(rightHoop.x, doubleWallLeft.points.last().x, 0.04f)
+        assertTrue(doubleWallLeft.points.all { it.x in 0.01f..0.99f && it.y in 0.01f..0.99f })
+
+        // 2. Double-Wall from right side bounces off Right Wall (>=0.94) then Left Wall (<=0.06) into left hoop
+        val rightBall = NormalizedPoint(0.78f, 0.72f)
+        val leftHoop = NormalizedPoint(0.26f, 0.42f)
+        val doubleWallRight = TrajectorySolver.solve(
+            ball = rightBall,
+            hoop = leftHoop,
+            hoopAngleDeg = 0f,
+            settings = OverlaySettings(freestyleMode = FreestyleTrickMode.DOUBLE_WALL),
+            aspectRatio = 9f / 16f,
+            sampleCount = 36
+        )
+        assertTrue(doubleWallRight.points.maxOf { it.x } >= 0.94f)
+        assertTrue(doubleWallRight.points.minOf { it.x } <= 0.06f)
+        assertEquals(leftHoop.x, doubleWallRight.points.last().x, 0.04f)
+
+        // 3. Sky Moon raises ultra-high apex and steep vertical drop
+        val skyMoon = TrajectorySolver.solve(
+            ball = leftBall,
+            hoop = rightHoop,
+            hoopAngleDeg = 0f,
+            settings = OverlaySettings(freestyleMode = FreestyleTrickMode.SKY_MOON),
+            aspectRatio = 9f / 16f,
+            sampleCount = 36
+        )
+        assertTrue(skyMoon.apexPoint.y <= 0.14f)
+        assertTrue(skyMoon.entryAngleDeg >= 65f)
+        assertEquals(rightHoop.x, skyMoon.points.last().x, 0.03f)
+
+        // 4. Random Show is deterministic for identical coordinates and varies across different targets
+        val randSettings = OverlaySettings(freestyleMode = FreestyleTrickMode.RANDOM_SHOW)
+        val r1 = TrajectorySolver.solve(leftBall, rightHoop, 0f, randSettings, aspectRatio = 9f / 16f)
+        val r1Repeat = TrajectorySolver.solve(leftBall, rightHoop, 0f, randSettings, aspectRatio = 9f / 16f)
+        assertEquals(r1.points, r1Repeat.points)
+
+        val uniqueSignatures = listOf(
+            NormalizedPoint(0.70f, 0.40f),
+            NormalizedPoint(0.74f, 0.40f),
+            NormalizedPoint(0.78f, 0.40f),
+            NormalizedPoint(0.82f, 0.44f),
+            NormalizedPoint(0.66f, 0.46f)
+        ).map { h ->
+            val sol = TrajectorySolver.solve(leftBall, h, 0f, randSettings, aspectRatio = 9f / 16f)
+            (sol.points.minOf { it.x } <= 0.06f) to (sol.apexPoint.y <= 0.14f)
+        }.toSet()
+        assertTrue(uniqueSignatures.size >= 2)
     }
 }

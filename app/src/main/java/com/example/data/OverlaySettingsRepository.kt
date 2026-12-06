@@ -11,6 +11,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.physics.DetectionEngineMode
+import com.example.physics.FreestyleTrickMode
 import com.example.physics.LearnedCalibrationProfile
 import com.example.physics.OverlaySettings
 import com.example.physics.TrajectoryColorOption
@@ -31,6 +32,7 @@ class OverlaySettingsRepository(private val context: Context) {
         val AUTO_SCAN_INTERVAL_MS = longPreferencesKey("auto_scan_interval_ms")
         val AUTO_SCAN_MAX_COUNT = intPreferencesKey("auto_scan_max_count")
         val DETECTION_ENGINE_MODE = stringPreferencesKey("detection_engine_mode")
+        val FREESTYLE_MODE = stringPreferencesKey("freestyle_mode")
         val AUTO_THROW_ENABLED = booleanPreferencesKey("auto_throw_enabled")
         val LEARNING_MODE_ENABLED = booleanPreferencesKey("learning_mode_enabled")
         val THROW_POWER_SCALE = floatPreferencesKey("throw_power_scale")
@@ -70,6 +72,7 @@ class OverlaySettingsRepository(private val context: Context) {
             autoScanIntervalMs = prefs[Keys.AUTO_SCAN_INTERVAL_MS] ?: 650L,
             autoScanMaxCount = prefs[Keys.AUTO_SCAN_MAX_COUNT] ?: 2,
             detectionEngineMode = DetectionEngineMode.fromId(prefs[Keys.DETECTION_ENGINE_MODE]),
+            freestyleMode = FreestyleTrickMode.fromId(prefs[Keys.FREESTYLE_MODE]),
             autoThrowEnabled = prefs[Keys.AUTO_THROW_ENABLED] ?: false,
             learningModeEnabled = prefs[Keys.LEARNING_MODE_ENABLED] ?: false,
             throwPowerScale = prefs[Keys.THROW_POWER_SCALE] ?: 1.0f,
@@ -136,6 +139,10 @@ class OverlaySettingsRepository(private val context: Context) {
 
     suspend fun updateDetectionEngineMode(mode: DetectionEngineMode) {
         context.dataStore.edit { it[Keys.DETECTION_ENGINE_MODE] = mode.id }
+    }
+
+    suspend fun updateFreestyleMode(mode: FreestyleTrickMode) {
+        context.dataStore.edit { it[Keys.FREESTYLE_MODE] = mode.id }
     }
 
     suspend fun updateAutoThrowEnabled(enabled: Boolean) {
@@ -277,6 +284,7 @@ class OverlaySettingsRepository(private val context: Context) {
             prefs.remove(Keys.AUTO_SCAN_INTERVAL_MS)
             prefs.remove(Keys.AUTO_SCAN_MAX_COUNT)
             prefs.remove(Keys.DETECTION_ENGINE_MODE)
+            prefs.remove(Keys.FREESTYLE_MODE)
             prefs.remove(Keys.AUTO_THROW_ENABLED)
             prefs.remove(Keys.LEARNING_MODE_ENABLED)
             prefs.remove(Keys.THROW_POWER_SCALE)

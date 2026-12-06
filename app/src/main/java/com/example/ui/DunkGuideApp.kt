@@ -190,6 +190,7 @@ fun DunkGuideApp(
                                         if (offline) DetectionEngineMode.SHAPE_ONLY else DetectionEngineMode.HYBRID
                                     )
                                 },
+                                onFreestyleModeChange = viewModel::updateFreestyleMode,
                                 onOpenCoachChat = { currentTab = DunkGuideTab.COACH_CHAT }
                             )
 
@@ -197,6 +198,7 @@ fun DunkGuideApp(
                                 chatState = coachChatState,
                                 learnedProfile = learnedProfile,
                                 onSendMessage = viewModel::sendCoachingMessage,
+                                onAddManualRule = viewModel::addManualTacticalRule,
                                 onToggleLearningLocked = viewModel::updateLearningLocked,
                                 onRemoveRule = viewModel::removeTacticalRule,
                                 onClearChat = viewModel::clearCoachingChat,
@@ -214,6 +216,7 @@ fun DunkGuideApp(
                                 onColorChange = viewModel::updateColor,
                                 onIntervalChange = viewModel::updateAutoScanInterval,
                                 onDetectionModeChange = viewModel::updateDetectionEngineMode,
+                                onFreestyleModeChange = viewModel::updateFreestyleMode,
                                 onShowPullBackChange = viewModel::updateShowPullBackGuide,
                                 onShowReticleChange = viewModel::updateShowLandingReticle,
                                 onPreferBankChange = viewModel::updatePreferBankOnBlockedHoop,

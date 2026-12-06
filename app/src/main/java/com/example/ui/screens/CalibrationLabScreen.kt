@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.InputChip
 import androidx.compose.material3.InputChipDefaults
@@ -57,6 +58,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.physics.DetectionEngineMode
+import com.example.physics.FreestyleTrickMode
 import com.example.physics.LearnedCalibrationProfile
 import com.example.physics.NormalizedPoint
 import com.example.physics.OverlaySettings
@@ -86,6 +88,7 @@ fun CalibrationLabScreen(
     onColorChange: (TrajectoryColorOption) -> Unit,
     onIntervalChange: (Long) -> Unit,
     onDetectionModeChange: (DetectionEngineMode) -> Unit,
+    onFreestyleModeChange: (FreestyleTrickMode) -> Unit,
     onShowPullBackChange: (Boolean) -> Unit,
     onShowReticleChange: (Boolean) -> Unit,
     onPreferBankChange: (Boolean) -> Unit,
@@ -165,6 +168,33 @@ fun CalibrationLabScreen(
                             activeTrackColor = CyberCyan
                         )
                     )
+
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "جرّب حركات الاستعراض مباشرة:",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        FreestyleTrickMode.entries.forEach { mode ->
+                            val selected = settings.freestyleMode == mode
+                            FilterChip(
+                                selected = selected,
+                                onClick = { onFreestyleModeChange(mode) },
+                                label = { Text(mode.shortLabelAr) },
+                                modifier = Modifier.testTag("sim_freestyle_chip_${mode.id}"),
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = CyberCyan.copy(alpha = 0.22f),
+                                    selectedLabelColor = CyberCyan
+                                )
+                            )
+                        }
+                    }
                 }
             }
 

@@ -23,8 +23,10 @@ import com.example.data.OverlaySettingsRepository
 import com.example.overlay.AutoThrowAccessibilityService
 import com.example.physics.AimDetectionResult
 import com.example.physics.DetectionEngineMode
+import com.example.physics.FreestyleTrickMode
 import com.example.physics.LearnedCalibrationProfile
 import com.example.physics.OverlaySettings
+import com.example.physics.RuleCondition
 import com.example.physics.TacticalRule
 import com.example.physics.TrajectoryColorOption
 import kotlinx.coroutines.CancellationException
@@ -163,6 +165,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { settingsRepository.updateDetectionEngineMode(mode) }
     }
 
+    fun updateFreestyleMode(mode: FreestyleTrickMode) {
+        viewModelScope.launch {
+            settingsRepository.updateFreestyleMode(mode)
+            OverlayRuntimeState.updateShotNote("وضع الاستعراض: ${mode.labelAr}")
+        }
+    }
+
     fun updateAutoThrowEnabled(enabled: Boolean) {
         viewModelScope.launch { settingsRepository.updateAutoThrowEnabled(enabled) }
     }
@@ -251,7 +260,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } catch (e: Exception) {
                 Log.e(TAG, "Gameplay video learning failed", e)
                 _videoLearningState.value = VideoLearningUiState.Error(
-                    e.localizedMessage ?: "تعذر تحليل ملف الفيديو."
+                    formatFirebaseErrorAr(e, "تعذر تحليل ملف الفيديو.")
                 )
             }
         }
@@ -319,12 +328,56 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val errMsg = CoachChatMessage(
                     id = UUID.randomUUID().toString(),
                     isUser = false,
-                    text = e.localizedMessage ?: "تعذر الاتصال بالمدرب الذكي. تأكد من الإنترنت وحاول مرة أخرى.",
+                    text = formatFirebaseErrorAr(
+                        e,
+                        "تعذر الاتصال بالمدرب الذكي. تأكد من الإنترنت وحاول مرة أخرى."
+                    ),
                     isError = true
                 )
                 _coachChatState.update { state ->
                     state.copy(messages = state.messages + errMsg, isSending = false)
                 }
+            }
+        }
+    }
+
+    fun addManualTacticalRule(
+        condition: RuleCondition,
+        titleAr: String,
+        powerMultiplier: Float,
+        arcMultiplier: Float,
+        aimXOffset: Float,
+        forceWallBank: Boolean?
+    ) {
+        viewModelScope.launch {
+            val cleanTitle = titleAr.trim().ifBlank { condition.labelAr }
+            val newRule = TacticalRule(
+                id = UUID.randomUUID().toString(),
+                condition = condition,
+                titleAr = cleanTitle,
+                powerMultiplier = powerMultiplier.coerceIn(0.75f, 1.32f),
+                arcMultiplier = arcMultiplier.coerceIn(0.75f, 1.40f),
+                aimXOffset = aimXOffset.coerceIn(-0.05f, 0.05f),
+                forceWallBank = forceWallBank
+            )
+            val current = learnedProfile.value
+            val updatedRules = (current.customRules.filterNot { it.condition == condition } + newRule)
+                .takeLast(15)
+            val updated = current.copy(customRules = updatedRules)
+            settingsRepository.saveLearnedProfile(updated)
+            val badge = "✓ قاعدة يدوية [${condition.labelAr}]: $cleanTitle"
+            OverlayRuntimeState.updateLearnedProfile(
+                profile = updated,
+                note = badge
+            )
+            val confirmMsg = CoachChatMessage(
+                id = UUID.randomUUID().toString(),
+                isUser = false,
+                text = "تم حفظ القاعدة اليدوية في ملف التصويب فوراً وتعمل أوفلاين بدون نت ⚡",
+                appliedBadge = badge
+            )
+            _coachChatState.update { state ->
+                state.copy(messages = state.messages + confirmMsg)
             }
         }
     }
@@ -487,7 +540,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 Log.e(TAG, "Screenshot analysis failed", e)
                 _screenshotState.value = ScreenshotAnalysisUiState.Error(
                     bitmap = loadedBitmap,
-                    message = e.localizedMessage ?: "حدث خطأ أثناء تحليل الصورة."
+                    message = formatFirebaseErrorAr(e, "حدث خطأ أثناء تحليل الصورة.")
                 )
             }
         }
@@ -523,5 +576,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 "إعدادات Firebase غير مضمّنة في نسخة التطبيق المثبتة حالياً — أعد بناء وتحميل الـ APK الجديد بعد التحديث."
             )
         }
+    }
+
+    private fun formatFirebaseErrorAr(e: Exception, fallback: String): String {
+        val raw = e.localizedMessage?.trim().takeIf { !it.isNullOrBlank() } ?: fallback
+        val lower = raw.lowercase(Locale.US)
+        val hint = when {
+            "app check" in lower || "appcheck" in lower || "403" in lower || "attestation" in lower || "placeholder" in lower ->
+                "\n\n💡 السبب غالباً: نسخة Debug المثبتة خارج محاكي AI Studio لا تملك توكن App Check معتمداً من الخادم. شغّل الميزة داخل محاكي AI Studio أو اصدر نسخة Release موقعة من القائمة، أو استخدم زر «إضافة قاعدة يدوية ⚡» بالأسفل الذي يعمل بدون نت."
+            "network" in lower || "timeout" in lower || "unable to resolve host" in lower || "failed to connect" in lower ->
+                "\n\n💡 تأكد من اتصال الإنترنت ثم أعد المحاولة (أو استخدم «إضافة قاعدة يدوية ⚡» أوفلاين)."
+            else -> ""
+        }
+        return raw + hint
     }
 }

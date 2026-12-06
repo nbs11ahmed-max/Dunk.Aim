@@ -73,6 +73,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import com.example.R
 import com.example.data.OverlayRuntimeSnapshot
 import com.example.physics.DetectionEngineMode
+import com.example.physics.FreestyleTrickMode
 import com.example.physics.LearnedCalibrationProfile
 import com.example.physics.OverlaySettings
 import com.example.ui.VideoLearningUiState
@@ -110,6 +111,7 @@ fun ControlHubScreen(
     onToggleLearningLocked: (Boolean) -> Unit,
     onVideoPickedForLearning: (Uri) -> Unit,
     onToggleOfflineBeast: (Boolean) -> Unit,
+    onFreestyleModeChange: (FreestyleTrickMode) -> Unit,
     onOpenCoachChat: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -445,6 +447,87 @@ fun ControlHubScreen(
                                     checkedTrackColor = MatrixGreen
                                 )
                             )
+                        }
+                    }
+
+                    // Freestyle & Showoff Trick-Shot Card 🔥
+                    val isFreestyleActive = settings.freestyleMode != FreestyleTrickMode.OFF
+                    Surface(
+                        color = CourtCardElevated,
+                        shape = MaterialTheme.shapes.medium,
+                        border = if (isFreestyleActive) {
+                            BorderStroke(1.dp, CyberCyan.copy(alpha = 0.65f))
+                        } else {
+                            null
+                        }
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = if (isFreestyleActive) CyberCyan else NeonOrange
+                                )
+                                Column {
+                                    Text(
+                                        text = "وضع الاستعراض والفريستايل 🔥",
+                                        style = MaterialTheme.typography.titleMedium
+                                    )
+                                    Text(
+                                        text = when (settings.freestyleMode) {
+                                            FreestyleTrickMode.OFF ->
+                                                "مغلق: رمي مباشر بأعلى دقة ممكنة للسكور الطويل."
+                                            FreestyleTrickMode.DOUBLE_WALL ->
+                                                "ضربة جدارين أسطورية: تصقع بالجدار الأول وترتد عبر الملعب للجدار الثاني ثم تنط فوق السلة وتدخل! ⚡"
+                                            FreestyleTrickMode.SINGLE_WALL ->
+                                                "ضربة جدار جانبي قوية: تضرب الجدار الجانبي وترتد مباشرة داخل السلة 🧱"
+                                            FreestyleTrickMode.SKY_MOON ->
+                                                "رمية السماء العالية: قوس عملاق يصل لقمة الشاشة ويهبط عمودياً في قلب السلة 🌙"
+                                            FreestyleTrickMode.RANDOM_SHOW ->
+                                                "تشكيلة عشوائية ممتعة: تغيّر الحركة بين جدارين، جدار واحد، ورمية السماء مع كل سلة 🎲"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (isFreestyleActive) CyberCyan else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                FreestyleTrickMode.entries.forEach { mode ->
+                                    val selected = settings.freestyleMode == mode
+                                    FilterChip(
+                                        selected = selected,
+                                        onClick = { onFreestyleModeChange(mode) },
+                                        label = { Text(mode.shortLabelAr) },
+                                        modifier = Modifier.testTag("freestyle_chip_${mode.id}"),
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = if (mode == FreestyleTrickMode.OFF) {
+                                                NeonOrange.copy(alpha = 0.2f)
+                                            } else {
+                                                CyberCyan.copy(alpha = 0.22f)
+                                            },
+                                            selectedLabelColor = if (mode == FreestyleTrickMode.OFF) {
+                                                NeonOrange
+                                            } else {
+                                                CyberCyan
+                                            }
+                                        )
+                                    )
+                                }
+                            }
                         }
                     }
 

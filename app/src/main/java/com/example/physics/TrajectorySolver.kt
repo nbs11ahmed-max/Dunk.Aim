@@ -85,17 +85,44 @@ object TrajectorySolver {
         val hy = entryY
         val dx = hx - bx
 
-        // Steep clean-swish arc clearance: combines geometric context, user setting, learned style, and chat rules
+        // Resolve active freestyle trick mode (deterministic per shot location when RANDOM_SHOW is active)
+        val activeFreestyle = if (settings.freestyleMode == FreestyleTrickMode.RANDOM_SHOW) {
+            val seed = abs(
+                ((clampedBallX * 23f).toInt() * 31) +
+                    ((hoop.x * 23f).toInt() * 17) +
+                    (hoop.y * 23f).toInt()
+            )
+            when (seed % 3) {
+                0 -> FreestyleTrickMode.DOUBLE_WALL
+                1 -> FreestyleTrickMode.SKY_MOON
+                else -> FreestyleTrickMode.SINGLE_WALL
+            }
+        } else {
+            settings.freestyleMode
+        }
+
+        // Steep clean-swish arc clearance: combines geometric context, user setting, learned style, rules, and freestyle flair
         val effectiveArcScale = learnedProfile.arcForShot(hoopAngleDeg, recommendedArcHeight)
+        val freestyleArcBoost = when (activeFreestyle) {
+            FreestyleTrickMode.DOUBLE_WALL -> 1.24f
+            FreestyleTrickMode.SKY_MOON -> 1.55f
+            FreestyleTrickMode.SINGLE_WALL -> 1.10f
+            else -> 1.0f
+        }
         val rawArcLift = (0.122f + dist * 0.34f) *
             recommendedArcHeight.coerceIn(0.45f, 1.45f) *
             settings.gravityScale.coerceIn(0.55f, 1.85f) *
             effectiveArcScale *
             ruleArcFactor *
+            freestyleArcBoost *
             tiltBoost
 
-        // Keep apex safely inside visible playfield (below top HUD bar at ~0.08f)
-        val minAllowedApexY = 0.085f
+        // Keep apex safely inside visible playfield (freestyle sky shots may graze near top edge)
+        val minAllowedApexY = when (activeFreestyle) {
+            FreestyleTrickMode.SKY_MOON -> 0.055f
+            FreestyleTrickMode.DOUBLE_WALL -> 0.065f
+            else -> 0.085f
+        }
         val desiredApexY = min(by, hy) - rawArcLift
         val apexY = desiredApexY.coerceAtLeast(minAllowedApexY)
         val rise = (by - apexY).coerceAtLeast(0.03f)
@@ -107,8 +134,15 @@ object TrajectorySolver {
         val tDown = sqrt(2f * drop / g)
         val totalTime = (tUp + tDown).coerceAtLeast(0.08f)
 
-        // Wall-bank decision: explicit matching chat rule overrides default learned setting
-        val useWallBank = when {
+        val leftWallIso = 0.035f * safeAspect
+        val rightWallIso = 0.965f * safeAspect
+        val wallRestitution = 0.90f
+
+        // Wall-bounce mode decision: explicit Freestyle overrides rules/auto, otherwise chat rule or blocked-hoop setting
+        val useDoubleWall = activeFreestyle == FreestyleTrickMode.DOUBLE_WALL
+        val useSingleWall = !useDoubleWall && when {
+            activeFreestyle == FreestyleTrickMode.SINGLE_WALL -> true
+            activeFreestyle == FreestyleTrickMode.SKY_MOON -> false
             ruleBankOverride == true && abs(entryX - clampedBallX) >= 0.14f -> true
             ruleBankOverride == false -> false
             else -> learnedProfile.preferBankOnBlockedHoop && isBlockedByBackboard
@@ -116,39 +150,62 @@ object TrajectorySolver {
 
         val vy0 = -sqrt(2f * g * rise)
         val vx0: Float
-        val bankWallIsoX: Float
-        val bankRightWall: Boolean
+        var bankRightWall = false
+        var doubleWallLeftFirst = true
 
-        if (useWallBank) {
-            // If hoop is right of ball (backboard blocks left side), bounce off right wall (0.965f) and vice-versa
-            bankRightWall = entryX > clampedBallX
-            val wallNormX = if (bankRightWall) 0.965f else 0.035f
-            bankWallIsoX = wallNormX * safeAspect
-            val wallRestitution = 0.90f
-            val virtualHx = if (bankRightWall) {
-                bankWallIsoX + (bankWallIsoX - hx) / wallRestitution
+        if (useDoubleWall) {
+            // Bounce off Wall 1 -> rocket across court high above hoop -> bounce off Wall 2 -> drop into hoop!
+            doubleWallLeftFirst = clampedBallX <= 0.50f
+            val virtualHx = if (doubleWallLeftFirst) {
+                val afterFirstLeft = rightWallIso + (rightWallIso - hx) / wallRestitution
+                leftWallIso - (afterFirstLeft - leftWallIso) / wallRestitution
             } else {
-                bankWallIsoX - (hx - bankWallIsoX) / wallRestitution
+                val afterFirstRight = leftWallIso - (hx - leftWallIso) / wallRestitution
+                rightWallIso + (rightWallIso - afterFirstRight) / wallRestitution
+            }
+            vx0 = (virtualHx - bx) / totalTime
+        } else if (useSingleWall) {
+            bankRightWall = entryX >= clampedBallX
+            val wallIso = if (bankRightWall) rightWallIso else leftWallIso
+            val virtualHx = if (bankRightWall) {
+                wallIso + (wallIso - hx) / wallRestitution
+            } else {
+                wallIso - (hx - wallIso) / wallRestitution
             }
             vx0 = (virtualHx - bx) / totalTime
         } else {
-            bankRightWall = false
-            bankWallIsoX = 0f
             vx0 = dx / totalTime
         }
 
-        val points = ArrayList<NormalizedPoint>(sampleCount + 1)
+        val effectiveSamples = if (useDoubleWall) maxOf(sampleCount, 54) else sampleCount
+        val points = ArrayList<NormalizedPoint>(effectiveSamples + 1)
         var peakPoint = NormalizedPoint(clampedBallX, clampedBallY)
         var minNormY = Float.MAX_VALUE
 
-        for (i in 0..sampleCount) {
-            val t = totalTime * (i.toFloat() / sampleCount.toFloat())
+        for (i in 0..effectiveSamples) {
+            val t = totalTime * (i.toFloat() / effectiveSamples.toFloat())
             var px = bx + vx0 * t
-            if (useWallBank) {
-                if (bankRightWall && px > bankWallIsoX) {
-                    px = bankWallIsoX - (px - bankWallIsoX) * 0.90f
-                } else if (!bankRightWall && px < bankWallIsoX) {
-                    px = bankWallIsoX + (bankWallIsoX - px) * 0.90f
+            if (useDoubleWall) {
+                if (doubleWallLeftFirst) {
+                    if (px < leftWallIso) {
+                        px = leftWallIso + (leftWallIso - px) * wallRestitution
+                    }
+                    if (px > rightWallIso) {
+                        px = rightWallIso - (px - rightWallIso) * wallRestitution
+                    }
+                } else {
+                    if (px > rightWallIso) {
+                        px = rightWallIso - (px - rightWallIso) * wallRestitution
+                    }
+                    if (px < leftWallIso) {
+                        px = leftWallIso + (leftWallIso - px) * wallRestitution
+                    }
+                }
+            } else if (useSingleWall) {
+                if (bankRightWall && px > rightWallIso) {
+                    px = rightWallIso - (px - rightWallIso) * wallRestitution
+                } else if (!bankRightWall && px < leftWallIso) {
+                    px = leftWallIso + (leftWallIso - px) * wallRestitution
                 }
             }
             val py = by + vy0 * t + 0.5f * g * t * t
@@ -190,8 +247,9 @@ object TrajectorySolver {
             learnedProfile.powerForDistance(dist)
         }
         val combinedPowerScale = (settings.throwPowerScale * bandScale * rulePowerFactor).coerceIn(0.55f, 1.85f)
+        val maxSwipeIso = if (activeFreestyle != FreestyleTrickMode.OFF) 0.305f else 0.255f
         val swipeDistanceIso = (0.012f + vMag * 0.123f * combinedPowerScale)
-            .coerceIn(0.072f, 0.255f)
+            .coerceIn(0.072f, maxSwipeIso)
         val swipeDragNormX = -((vx0 / vMag) * swipeDistanceIso) / safeAspect
         val swipeDragNormY = -((vy0 / vMag) * swipeDistanceIso)
 

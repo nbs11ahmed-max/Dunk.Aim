@@ -26,6 +26,7 @@ import com.example.data.OverlayRuntimeState
 import com.example.data.OverlaySettingsRepository
 import com.example.physics.AimDetectionResult
 import com.example.physics.DetectionEngineMode
+import com.example.physics.FreestyleTrickMode
 import com.example.physics.NormalizedPoint
 import com.example.physics.OverlaySettings
 import com.example.physics.ShotFeedbackCalibrator
@@ -675,6 +676,15 @@ class OverlayGuideService : Service() {
                 },
                 onThrowClick = { triggerThrowOrOpenSettings() },
                 onThrowLongClick = { toggleContinuousBeastMode() },
+                onCycleFreestyleClick = {
+                    val modes = FreestyleTrickMode.entries
+                    val nextIndex = (modes.indexOf(currentSettings.freestyleMode) + 1) % modes.size
+                    val nextMode = modes[nextIndex]
+                    serviceScope.launch {
+                        settingsRepository.updateFreestyleMode(nextMode)
+                        OverlayRuntimeState.updateShotNote("استعراض: ${nextMode.labelAr}")
+                    }
+                },
                 onToggleLearnClick = {
                     serviceScope.launch {
                         if (calibrator.currentProfile.learningLocked) {

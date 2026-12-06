@@ -33,6 +33,23 @@ enum class DetectionEngineMode(
     }
 }
 
+enum class FreestyleTrickMode(
+    val id: String,
+    val shortLabelAr: String,
+    val labelAr: String
+) {
+    OFF("off", "عادي 🎯", "تصويب طبيعي (أدق وأسرع 🎯)"),
+    DOUBLE_WALL("double_wall", "جدارين ⚡", "استعراض جدارين (يصقع بالجدارين ثم يدخل ⚡)"),
+    SINGLE_WALL("single_wall", "جدار 🧱", "ارتداد جدار قوي نحو السلة 🧱"),
+    SKY_MOON("sky_moon", "رمية السماء 🌙", "قوس عملاق يلامس السقف ثم يغطس عمودياً 🌙"),
+    RANDOM_SHOW("random_show", "عشوائي 🎲", "تشكيلة استعراضية متنوعة كل رمية 🎲");
+
+    companion object {
+        fun fromId(id: String?): FreestyleTrickMode =
+            entries.firstOrNull { it.id == id } ?: OFF
+    }
+}
+
 data class NormalizedPoint(
     val x: Float,
     val y: Float
@@ -125,6 +142,7 @@ data class OverlaySettings(
     val autoScanIntervalMs: Long = 650L,
     val autoScanMaxCount: Int = 2, // 0 = continuous, 1..10 = exact scan passes before locking
     val detectionEngineMode: DetectionEngineMode = DetectionEngineMode.HYBRID,
+    val freestyleMode: FreestyleTrickMode = FreestyleTrickMode.OFF,
     val autoThrowEnabled: Boolean = false,
     val learningModeEnabled: Boolean = false,
     val throwPowerScale: Float = 1.0f,

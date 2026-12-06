@@ -12,6 +12,7 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import com.example.data.OverlayRuntimeSnapshot
+import com.example.physics.FreestyleTrickMode
 import com.example.physics.OverlaySettings
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -23,6 +24,7 @@ class FloatingControlView(
     private val onToggleAutoClick: () -> Unit,
     private val onThrowClick: () -> Unit,
     private val onThrowLongClick: () -> Unit,
+    private val onCycleFreestyleClick: () -> Unit,
     private val onToggleLearnClick: () -> Unit,
     private val onToggleEditClick: () -> Unit,
     private val onToggleCollapseClick: () -> Unit,
@@ -43,6 +45,7 @@ class FloatingControlView(
     private val scanProgress: ProgressBar
     private val autoButton: TextView
     private val throwButton: TextView
+    private val freestyleButton: TextView
     private val learnButton: TextView
     private val editButton: TextView
     private val collapseButton: ImageButton
@@ -125,6 +128,13 @@ class FloatingControlView(
             }
         }
         expandedContainer.addView(throwButton, marginParams())
+
+        // Freestyle trick-shot cycler (Off -> Double-Wall -> Single-Wall -> Sky Moon -> Random)
+        freestyleButton = createPillButton("عادي 🎯", 0xFF232C3D.toInt(), 0xFF80DEEA.toInt()).apply {
+            contentDescription = "تبديل وضع الاستعراض والفريستايل (جدارين، جدار، رمية السماء، عشوائي)"
+            setOnClickListener { onCycleFreestyleClick() }
+        }
+        expandedContainer.addView(freestyleButton, marginParams())
 
         // Offline Human-Play Learning toggle ("يتعلم من لعبي")
         learnButton = createPillButton("تعلّم", 0xFF232C3D.toInt(), 0xFFD1C4E9.toInt()).apply {
@@ -272,6 +282,30 @@ class FloatingControlView(
             throwButton.text = if (throwReady) "رمي" else "تفعيل رمي"
             throwButton.background = pillDrawable(0xFF1E2B38.toInt())
             throwButton.setTextColor(0xFF00E5FF.toInt())
+        }
+
+        freestyleButton.text = settings.freestyleMode.shortLabelAr
+        when (settings.freestyleMode) {
+            FreestyleTrickMode.OFF -> {
+                freestyleButton.background = pillDrawable(0xFF232C3D.toInt())
+                freestyleButton.setTextColor(0xFF9AA6B8.toInt())
+            }
+            FreestyleTrickMode.DOUBLE_WALL -> {
+                freestyleButton.background = pillDrawable(0xFF006064.toInt())
+                freestyleButton.setTextColor(0xFF00E5FF.toInt())
+            }
+            FreestyleTrickMode.SINGLE_WALL -> {
+                freestyleButton.background = pillDrawable(0xFF283593.toInt())
+                freestyleButton.setTextColor(0xFFC5CAE9.toInt())
+            }
+            FreestyleTrickMode.SKY_MOON -> {
+                freestyleButton.background = pillDrawable(0xFF4A148C.toInt())
+                freestyleButton.setTextColor(0xFFE1BEE7.toInt())
+            }
+            FreestyleTrickMode.RANDOM_SHOW -> {
+                freestyleButton.background = pillDrawable(0xFF004D40.toInt())
+                freestyleButton.setTextColor(0xFF69F0AE.toInt())
+            }
         }
 
         if (snapshot.learnedProfile.learningLocked) {

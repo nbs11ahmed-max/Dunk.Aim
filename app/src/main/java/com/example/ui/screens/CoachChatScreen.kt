@@ -24,19 +24,28 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Psychology
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -45,14 +54,19 @@ import androidx.compose.material3.InputChipDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -63,6 +77,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.example.physics.LearnedCalibrationProfile
+import com.example.physics.RuleCondition
 import com.example.ui.CoachChatMessage
 import com.example.ui.CoachingChatUiState
 import com.example.ui.theme.AlertRose
@@ -90,6 +105,7 @@ fun CoachChatScreen(
     chatState: CoachingChatUiState,
     learnedProfile: LearnedCalibrationProfile,
     onSendMessage: (String) -> Unit,
+    onAddManualRule: (RuleCondition, String, Float, Float, Float, Boolean?) -> Unit,
     onToggleLearningLocked: (Boolean) -> Unit,
     onRemoveRule: (String) -> Unit,
     onClearChat: () -> Unit,
@@ -99,6 +115,7 @@ fun CoachChatScreen(
     BackHandler(onBack = onBackToHome)
 
     var inputText by rememberSaveable { mutableStateOf("") }
+    var showManualRuleDialog by rememberSaveable { mutableStateOf(false) }
     val listState = rememberLazyListState()
 
     LaunchedEffect(chatState.messages.size) {
@@ -197,6 +214,26 @@ fun CoachChatScreen(
                                 )
                             }
                         }
+                    }
+
+                    FilledTonalButton(
+                        onClick = { showManualRuleDialog = true },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("manual_rule_button"),
+                        shape = MaterialTheme.shapes.medium
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Bolt,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "إضافة قاعدة يدوية ⚡ (بدون نت)",
+                            style = MaterialTheme.typography.labelLarge
+                        )
                     }
 
                     if (learnedProfile.customRules.isNotEmpty()) {
@@ -370,6 +407,193 @@ fun CoachChatScreen(
             }
         }
     }
+
+    if (showManualRuleDialog) {
+        ManualTacticalRuleDialog(
+            onDismiss = { showManualRuleDialog = false },
+            onSave = { cond, title, power, arc, aimOffset, wallBank ->
+                onAddManualRule(cond, title, power, arc, aimOffset, wallBank)
+                showManualRuleDialog = false
+            }
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ManualTacticalRuleDialog(
+    onDismiss: () -> Unit,
+    onSave: (RuleCondition, String, Float, Float, Float, Boolean?) -> Unit
+) {
+    var selectedCondition by remember { mutableStateOf(RuleCondition.BLOCKED_BACKBOARD) }
+    var ruleTitle by remember { mutableStateOf("") }
+    var powerMult by remember { mutableFloatStateOf(1.0f) }
+    var arcMult by remember { mutableFloatStateOf(1.0f) }
+    var aimOffset by remember { mutableFloatStateOf(0f) }
+    var wallMode by remember { mutableStateOf<Boolean?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = CourtCard,
+        title = {
+            Text(
+                text = "إضافة قاعدة تصويب يدوية ⚡",
+                style = MaterialTheme.typography.titleMedium,
+                color = CyberCyan,
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "اختر حالة السلة:",
+                    style = MaterialTheme.typography.labelLarge
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    RuleCondition.entries.forEach { cond ->
+                        FilterChip(
+                            selected = selectedCondition == cond,
+                            onClick = { selectedCondition = cond },
+                            label = {
+                                Text(
+                                    text = cond.labelAr,
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            },
+                            modifier = Modifier.testTag("manual_cond_${cond.id}"),
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = CyberCyan.copy(alpha = 0.22f),
+                                selectedLabelColor = CyberCyan
+                            )
+                        )
+                    }
+                }
+
+                OutlinedTextField(
+                    value = ruleTitle,
+                    onValueChange = { ruleTitle = it },
+                    label = { Text("اسم القاعدة (اختياري)") },
+                    placeholder = { Text("مثال: اضرب بالجدار أو زد القوة") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("manual_rule_title_input")
+                )
+
+                Text(
+                    text = "قوة الرمي: ${String.format(Locale.US, "%.2fx", powerMult)}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = NeonOrange
+                )
+                Slider(
+                    value = powerMult,
+                    onValueChange = { powerMult = it },
+                    valueRange = 0.80f..1.25f,
+                    colors = SliderDefaults.colors(
+                        thumbColor = NeonOrange,
+                        activeTrackColor = NeonOrange
+                    )
+                )
+
+                Text(
+                    text = "ارتفاع القوس: ${String.format(Locale.US, "%.2fx", arcMult)}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = CyberCyan
+                )
+                Slider(
+                    value = arcMult,
+                    onValueChange = { arcMult = it },
+                    valueRange = 0.80f..1.35f,
+                    colors = SliderDefaults.colors(
+                        thumbColor = CyberCyan,
+                        activeTrackColor = CyberCyan
+                    )
+                )
+
+                Text(
+                    text = "انحراف التصويب:",
+                    style = MaterialTheme.typography.labelMedium
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf(-0.025f to "يسار شوي", 0f to "وسط 0", 0.025f to "يمين شوي").forEach { (off, label) ->
+                        FilterChip(
+                            selected = kotlin.math.abs(aimOffset - off) < 0.005f,
+                            onClick = { aimOffset = off },
+                            label = { Text(label, style = MaterialTheme.typography.labelSmall) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                Text(
+                    text = "طريقة الدخول:",
+                    style = MaterialTheme.typography.labelMedium
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf(null to "تلقائي", true to "جدار 🧱", false to "مباشر").forEach { (mode, label) ->
+                        FilterChip(
+                            selected = wallMode == mode,
+                            onClick = { wallMode = mode },
+                            label = { Text(label, style = MaterialTheme.typography.labelSmall) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val effectiveTitle = ruleTitle.trim().ifBlank {
+                        when (wallMode) {
+                            true -> "ارتداد جدار (${selectedCondition.labelAr})"
+                            false -> "قوس مباشر (${selectedCondition.labelAr})"
+                            null -> String.format(
+                                Locale.US,
+                                "قوة %.2fx • قوس %.2fx",
+                                powerMult,
+                                arcMult
+                            )
+                        }
+                    }
+                    onSave(
+                        selectedCondition,
+                        effectiveTitle,
+                        powerMult,
+                        arcMult,
+                        aimOffset,
+                        wallMode
+                    )
+                },
+                modifier = Modifier.testTag("save_manual_rule_button"),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MatrixGreen,
+                    contentColor = Color(0xFF002210)
+                )
+            ) {
+                Text("حفظ القاعدة ✓")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("إلغاء")
+            }
+        }
+    )
 }
 
 @Composable
